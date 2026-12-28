@@ -1,0 +1,115 @@
+@using Larrat.Core.DTOs
+
+@if (ShowSearchBar)
+{
+    <div class="search-bar">
+        <LarratIcon Name="search" Size="16" />
+        <input class="form-input" style="padding:6px 10px;font-size:13px;"
+               placeholder="Filtrar mensagens carregadas..."
+               @bind="_searchQuery" />
+        @if (!string.IsNullOrEmpty(_searchQuery))
+        {
+            <button class="btn btn-ghost btn-sm" @onclick="ClearSearch">Limpar</button>
+        }
+    </div>
+}
+
+<div class="messages-area" id="messages-area">
+    @if (HasMore && string.IsNullOrWhiteSpace(_searchQuery))
+    {
+        <div class="load-more-container">
+            <button class="btn btn-secondary btn-sm" @onclick="OnLoadMore" disabled="@IsLoadingMore">
+                @(IsLoadingMore ? "Carregando..." : "Carregar mensagens anteriores")
+            </button>
+        </div>
+    }
+
+    @{
+        var displayMessages = string.IsNullOrWhiteSpace(_searchQuery)
+            ? Messages
+            : Messages.Where(m => GetText(m).Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    @for (int i = 0; i < displayMessages.Count; i++)
+    {
+        var msg = displayMessages[i];
+        var isFirst = i == 0
+            || displayMessages[i - 1].SenderId != msg.SenderId
+            || (msg.SentAt - displayMessages[i - 1].SentAt).TotalMinutes > 5;
+
+        <div class="message-row @(isFirst ? "message-group" : "message-continuation flex")"
+             id="msg-@msg.Id">
+            @if (isFirst)
+            {
+                <div class="message-group__avatar">
+                    @if (!string.IsNullOrEmpty(msg.SenderAvatar))
+                    {
+                        <img src="@msg.SenderAvatar" alt="@msg.SenderName" />
+                    }
+                    else
+                    {
+                        @(string.IsNullOrEmpty(msg.SenderName) ? "?" : msg.SenderName.Substring(0, 1).ToUpper())
+                    }
+                </div>
+                <div class="message-group__content">
+                    <div class="message-group__meta">
+                        <span class="message-group__author">@msg.SenderName</span>
+                        <span class="message-group__time">@FormatTime(msg.SentAt)</span>
+                    </div>
+                    <MessageContent Message="msg"
+                                    DecryptedText="@GetText(msg)"
+                                    CurrentUserId="@CurrentUserId"
+                                    OnReply="OnReply"
+                                    OnToggleReaction="OnToggleReaction"
+                                    OnEdit="OnEdit"
+                                    OnDelete="OnDelete" />
+                </div>
+            }
+            else
+            {
+                <div class="message-time-hover">@msg.SentAt.ToLocalTime().ToString("HH:mm")</div>
+                <div style="flex:1;min-width:0;">
+                    <MessageContent Message="msg"
+                                    DecryptedText="@GetText(msg)"
+                                    CurrentUserId="@CurrentUserId"
+                                    OnReply="OnReply"
+                                    OnToggleReaction="OnToggleReaction"
+                                    OnEdit="OnEdit"
+                                    OnDelete="OnDelete" />
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<MessageDto> Messages { get; set; } = new();
+    [Parameter, EditorRequired] public Dictionary<Guid, string> DecryptedTexts { get; set; } = new();
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public bool HasMore { get; set; }
+    [Parameter] public bool IsLoadingMore { get; set; }
+    [Parameter] public bool ShowSearchBar { get; set; }
+    [Parameter] public EventCallback OnLoadMore { get; set; }
+    [Parameter] public EventCallback<MessageDto> OnReply { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string Emoji)> OnToggleReaction { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string NewText)> OnEdit { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+
+    private string _searchQuery = string.Empty;
+
+    private string GetText(MessageDto msg)
+    {
+        if (msg.IsDeleted) return "Esta mensagem foi apagada.";
+        return DecryptedTexts.TryGetValue(msg.Id, out var text) ? text : string.Empty;
+    }
+
+    private void ClearSearch() => _searchQuery = string.Empty;
+
+    private static string FormatTime(DateTime dt)
+    {
+        var now = DateTime.UtcNow;
+        if (dt.Date == now.Date) return $"Hoje às {dt.ToLocalTime():HH:mm}";
+        if (dt.Date == now.Date.AddDays(-1)) return $"Ontem às {dt.ToLocalTime():HH:mm}";
+        return dt.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+    }
+}

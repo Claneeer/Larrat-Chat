@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: larrat-Chat
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 256m
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "5080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=larrat-Chat;Username=postgres;Password=${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
+      JwtSettings__SecretKey: ${JWT_SECRET_KEY:-CHANGE_ME_JWT_SECRET_KEY_MIN_32_CHARS}
+      EncryptionSettings__MasterKey: ${ENCRYPTION_MASTER_KEY:-CHANGE_ME_ENCRYPTION_MASTER_KEY_32_CHARS}
+      FileStorage__MaxFileSizeMB: 25
+    volumes:
+      - uploads:/app/uploads
+    mem_limit: 384m
+
+volumes:
+  pgdata:
+  uploads:

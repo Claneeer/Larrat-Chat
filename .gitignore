@@ -127,3 +127,8 @@ coverage.json
 !.vscode/extensions.json
 !.vscode/launch.json
 !.vscode/tasks.json
+
+# SQLite local database
+*.db
+*.db-shm
+*.db-wal

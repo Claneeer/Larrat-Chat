@@ -1,12 +1,14 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using Larrat.Core.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Larrat.Web.Controllers;
 
 /// <summary>
-/// Controller para upload/download de arquivos (suporta até 150MB via streaming).
+/// Controller para upload/download de arquivos com validação de acesso e Range Requests.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -22,23 +24,22 @@ public class FilesController : ControllerBase
         _logger = logger;
     }
 
-    /// <summary>
-    /// POST /api/files/upload
-    /// Faz upload de um arquivo e retorna o attachmentId para referenciar na mensagem.
-    /// </summary>
     [HttpPost("upload")]
-    [RequestSizeLimit(157_286_400)] // 150MB
+    [EnableRateLimiting("upload")]
+    [RequestSizeLimit(157_286_400)] // Limite rígido validado também em _fileService.MaxFileSizeBytes
     public async Task<IActionResult> Upload([FromForm] IFormFile file)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (userId == null) return Unauthorized();
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
 
-        if (file == null || file.Length == 0)
+        if (file is null || file.Length == 0)
             return BadRequest(new { error = "Nenhum arquivo enviado." });
 
-        const long maxSize = 150L * 1024 * 1024;
-        if (file.Length > maxSize)
-            return BadRequest(new { error = $"Arquivo excede o limite de 150MB. Tamanho enviado: {file.Length / 1024 / 1024}MB" });
+        if (file.Length > _fileService.MaxFileSizeBytes)
+        {
+            var limitMb = _fileService.MaxFileSizeBytes / 1024 / 1024;
+            return BadRequest(new { error = $"Arquivo excede o limite de {limitMb}MB." });
+        }
 
         try
         {
@@ -67,46 +68,53 @@ public class FilesController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// GET /api/files/{id}/download
-    /// Download de arquivo com Content-Disposition para forçar download.
-    /// </summary>
     [HttpGet("{id:guid}/download")]
     public async Task<IActionResult> Download(Guid id)
     {
-        // TODO: verificar se o usuário tem acesso ao arquivo (membro do grupo/conversa)
-        var attachment = await GetAttachmentById(id);
-        if (attachment == null) return NotFound();
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+
+        var attachment = await _fileService.GetByIdAsync(id);
+        if (attachment is null) return NotFound();
+
+        if (!await _fileService.CanUserAccessFileAsync(userId, id))
+            return Forbid();
 
         var path = _fileService.GetAbsolutePath(attachment);
         if (!System.IO.File.Exists(path)) return NotFound();
 
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return File(stream, attachment.ContentType, attachment.OriginalFileName);
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return PhysicalFile(path, attachment.ContentType, attachment.OriginalFileName, enableRangeProcessing: true);
     }
 
-    /// <summary>
-    /// GET /api/files/{id}/preview
-    /// Serve o arquivo inline (para imagens/áudio/vídeo no browser).
-    /// </summary>
     [HttpGet("{id:guid}/preview")]
     public async Task<IActionResult> Preview(Guid id)
     {
-        var attachment = await GetAttachmentById(id);
-        if (attachment == null) return NotFound();
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+
+        var attachment = await _fileService.GetByIdAsync(id);
+        if (attachment is null) return NotFound();
+
+        if (!await _fileService.CanUserAccessFileAsync(userId, id))
+            return Forbid();
 
         var path = _fileService.GetAbsolutePath(attachment);
         if (!System.IO.File.Exists(path)) return NotFound();
 
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        Response.Headers.Append("Cache-Control", "private, max-age=3600");
-        return File(stream, attachment.ContentType);
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+        // Bloqueia renderização inline de tipos perigosos (ex.: HTML/SVG)
+        if (!_fileService.IsSafeForInlinePreview(attachment.ContentType))
+        {
+            return PhysicalFile(path, "application/octet-stream", attachment.OriginalFileName, enableRangeProcessing: true);
+        }
+
+        Response.Headers["Cache-Control"] = "private, max-age=3600";
+        return PhysicalFile(path, attachment.ContentType, enableRangeProcessing: true);
     }
 
-    private async Task<Larrat.Core.Entities.FileAttachment?> GetAttachmentById(Guid id)
-    {
-        // Acessa diretamente o DbContext via DI para não criar dependência circular
-        var db = HttpContext.RequestServices.GetRequiredService<Larrat.Core.Data.LarratDbContext>();
-        return await db.FileAttachments.FindAsync(id);
-    }
+    private string? GetUserId()
+        => User.FindFirstValue(ClaimTypes.NameIdentifier)
+           ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
 }

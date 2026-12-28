@@ -1,10 +1,4 @@
 @page "/register"
-@using Larrat.Core.Entities
-@using Larrat.Core.Services
-@using Microsoft.AspNetCore.Identity
-@inject UserManager<ApplicationUser> UserManager
-@inject ITokenService TokenService
-@inject NavigationManager Nav
 @inject IJSRuntime JS
 @rendermode InteractiveServer
 
@@ -15,20 +9,18 @@
 
     <div class="auth-card">
         <div class="auth-logo">
-            <div class="auth-logo__mark">L</div>
+            <LarratIcon Name="logo" Size="48" />
             <div class="auth-logo__text">Larrat<span>.</span></div>
         </div>
 
         <h1 style="font-size:22px;font-weight:800;margin-bottom:4px;">Criar sua conta</h1>
         <p style="color:var(--text-muted);font-size:14px;margin-bottom:24px;">Junte-se ao Larrat. É grátis.</p>
 
-        @if (_errors.Count > 0)
+        @if (!string.IsNullOrEmpty(_errorMessage))
         {
-            <div class="toast" style="margin-bottom:16px;position:relative;top:auto;right:auto;animation:none;flex-direction:column;align-items:flex-start;gap:4px;">
-                @foreach (var error in _errors)
-                {
-                    <div>⚠️ @error</div>
-                }
+            <div class="toast error" style="margin-bottom:16px;position:relative;top:auto;right:auto;animation:none;max-width:none;">
+                <LarratIcon Name="warning" Size="16" />
+                <span>@_errorMessage</span>
             </div>
         }
 
@@ -37,29 +29,25 @@
 
             <div class="form-group">
                 <label class="form-label" for="reg-name">Nome de exibição</label>
-                <InputText id="reg-name" class="form-input" @bind-Value="_model.DisplayName"
-                           placeholder="Seu nome" autocomplete="name" />
+                <InputText id="reg-name" class="form-input" @bind-Value="_model.DisplayName" placeholder="Seu nome" autocomplete="name" />
                 <ValidationMessage For="() => _model.DisplayName" />
             </div>
 
             <div class="form-group">
                 <label class="form-label" for="reg-email">E-mail</label>
-                <InputText id="reg-email" class="form-input" @bind-Value="_model.Email"
-                           placeholder="seu@email.com" type="email" autocomplete="email" />
+                <InputText id="reg-email" class="form-input" @bind-Value="_model.Email" placeholder="seu@email.com" type="email" autocomplete="email" />
                 <ValidationMessage For="() => _model.Email" />
             </div>
 
             <div class="form-group">
                 <label class="form-label" for="reg-username">Nome de usuário</label>
-                <InputText id="reg-username" class="form-input" @bind-Value="_model.UserName"
-                           placeholder="nome_usuario" autocomplete="username" />
+                <InputText id="reg-username" class="form-input" @bind-Value="_model.UserName" placeholder="nome_usuario" autocomplete="username" />
                 <ValidationMessage For="() => _model.UserName" />
             </div>
 
             <div class="form-group">
                 <label class="form-label" for="reg-password">Senha</label>
-                <InputText id="reg-password" class="form-input" @bind-Value="_model.Password"
-                           placeholder="Mínimo 6 caracteres" type="password" autocomplete="new-password" />
+                <InputText id="reg-password" class="form-input" @bind-Value="_model.Password" placeholder="Mínimo 6 caracteres" type="password" autocomplete="new-password" />
                 <ValidationMessage For="() => _model.Password" />
             </div>
 
@@ -70,50 +58,39 @@
 
         <div style="text-align:center;margin-top:24px;color:var(--text-muted);font-size:14px;">
             Já tem conta?
-            <a href="/login" style="color:var(--yellow-500);font-weight:600;text-decoration:none;">
-                Entrar
-            </a>
+            <a href="/login" style="color:var(--yellow-500);font-weight:600;text-decoration:none;">Entrar</a>
         </div>
     </div>
 </div>
 
 @code {
     private RegisterModel _model = new();
-    private List<string> _errors = new();
+    private string? _errorMessage;
     private bool _isLoading;
 
     private async Task HandleRegister()
     {
         _isLoading = true;
-        _errors.Clear();
+        _errorMessage = null;
 
         try
         {
-            var user = new ApplicationUser
-            {
-                UserName = _model.UserName,
-                Email = _model.Email,
-                DisplayName = _model.DisplayName,
-                Status = UserStatus.Online
-            };
+            var result = await JS.InvokeAsync<AuthResponse>(
+                "LarratInterop.authPost",
+                "/api/auth/register",
+                new { displayName = _model.DisplayName, email = _model.Email, userName = _model.UserName, password = _model.Password });
 
-            var result = await UserManager.CreateAsync(user, _model.Password);
-            if (!result.Succeeded)
+            if (!result.Ok)
             {
-                _errors = result.Errors.Select(e => e.Description).ToList();
+                _errorMessage = result.Error ?? "Não foi possível criar a conta.";
                 return;
             }
 
-            await UserManager.AddToRoleAsync(user, "User");
-
-            var roles = await UserManager.GetRolesAsync(user);
-            var token = TokenService.GenerateAccessToken(user, roles);
-            var refreshToken = TokenService.GenerateRefreshToken();
-
-            await JS.InvokeVoidAsync("localStorage.setItem", "larrat_token", token);
-            await JS.InvokeVoidAsync("localStorage.setItem", "larrat_refresh", refreshToken);
-
-            Nav.NavigateTo("/", forceLoad: true);
+            await JS.InvokeVoidAsync("LarratInterop.navigateTo", "/");
+        }
+        catch
+        {
+            _errorMessage = "Não foi possível conectar ao servidor. Tente novamente.";
         }
         finally
         {
@@ -121,7 +98,9 @@
         }
     }
 
-    private class RegisterModel
+    private sealed class AuthResponse { public bool Ok { get; set; } public int Status { get; set; } public string? Error { get; set; } }
+
+    private sealed class RegisterModel
     {
         [System.ComponentModel.DataAnnotations.Required]
         [System.ComponentModel.DataAnnotations.StringLength(100, MinimumLength = 2)]

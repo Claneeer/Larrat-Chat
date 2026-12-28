@@ -1,18 +1,21 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Configuration;
 
 namespace Larrat.Core.Services;
 
 /// <summary>
-/// Serviço de criptografia AES-256-GCM para mensagens ponta-a-ponta.
-/// A chave é derivada do JWT secret + ID da conversa, garantindo que
-/// apenas usuários autenticados com o token correto possam descriptografar.
+/// Serviço de criptografia AES-256-GCM em repouso (server-side).
+/// A chave por conversa é derivada via HKDF-SHA256 a partir de uma chave mestra dedicada
+/// (EncryptionSettings:MasterKey), separada da chave de assinatura JWT.
 /// </summary>
 public interface IEncryptionService
 {
-    EncryptedPayload Encrypt(string plainText, string conversationKey);
-    string Decrypt(EncryptedPayload payload, string conversationKey);
-    string DeriveConversationKey(string jwtSecret, string conversationId);
+    EncryptedPayload Encrypt(string plainText, string conversationKeyBase64);
+    string Decrypt(EncryptedPayload payload, string conversationKeyBase64);
+    string DeriveConversationKey(string conversationId);
+    string DeriveConversationKey(string masterKey, string conversationId);
 }
 
 public class EncryptedPayload
@@ -24,35 +27,65 @@ public class EncryptedPayload
 
 public class EncryptionService : IEncryptionService
 {
-    /// <summary>
-    /// Deriva uma chave AES-256 para uma conversa específica usando HKDF.
-    /// Input: JWT secret (master key) + conversationId (contexto).
-    /// </summary>
-    public string DeriveConversationKey(string jwtSecret, string conversationId)
-    {
-        var masterKeyBytes = Encoding.UTF8.GetBytes(jwtSecret);
-        var infoBytes = Encoding.UTF8.GetBytes($"larrat-chat-{conversationId}");
-        var saltBytes = SHA256.HashData(Encoding.UTF8.GetBytes("larrat-salt-v1"));
+    private const int MaxCachedKeys = 2048;
+    private static readonly byte[] SaltBytes = SHA256.HashData(Encoding.UTF8.GetBytes("larrat-salt-v1"));
 
-        // HKDF-SHA256 para derivar 32 bytes (256 bits)
-        var derivedKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKeyBytes, 32, saltBytes, infoBytes);
-        return Convert.ToBase64String(derivedKey);
+    private readonly string _masterKey;
+    private readonly ConcurrentDictionary<string, string> _keyCache = new();
+
+    public EncryptionService(IConfiguration? configuration = null)
+    {
+        _masterKey = configuration?["EncryptionSettings:MasterKey"]
+            ?? configuration?["JwtSettings:SecretKey"]
+            ?? string.Empty;
     }
 
-    /// <summary>
-    /// Criptografa texto usando AES-256-GCM.
-    /// </summary>
+    public string DeriveConversationKey(string conversationId)
+    {
+        if (string.IsNullOrWhiteSpace(_masterKey))
+        {
+            throw new InvalidOperationException("EncryptionSettings:MasterKey não configurada.");
+        }
+
+        return DeriveConversationKey(_masterKey, conversationId);
+    }
+
+    public string DeriveConversationKey(string masterKey, string conversationId)
+    {
+        var cacheKey = $"{masterKey.Length}:{conversationId}";
+        if (_masterKey == masterKey && _keyCache.TryGetValue(cacheKey, out var cached))
+        {
+            return cached;
+        }
+
+        var masterKeyBytes = Encoding.UTF8.GetBytes(masterKey);
+        var infoBytes = Encoding.UTF8.GetBytes($"larrat-chat-{conversationId}");
+
+        var derivedKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKeyBytes, 32, SaltBytes, infoBytes);
+        var derivedBase64 = Convert.ToBase64String(derivedKey);
+
+        if (_masterKey == masterKey)
+        {
+            if (_keyCache.Count >= MaxCachedKeys)
+            {
+                _keyCache.Clear();
+            }
+            _keyCache[cacheKey] = derivedBase64;
+        }
+
+        return derivedBase64;
+    }
+
     public EncryptedPayload Encrypt(string plainText, string conversationKeyBase64)
     {
         var keyBytes = Convert.FromBase64String(conversationKeyBase64);
-        var plainBytes = Encoding.UTF8.GetBytes(plainText);
+        var plainBytes = Encoding.UTF8.GetBytes(plainText ?? string.Empty);
 
-        // IV de 12 bytes (96 bits) - recomendado para GCM
         var iv = new byte[12];
         RandomNumberGenerator.Fill(iv);
 
         var cipherText = new byte[plainBytes.Length];
-        var authTag = new byte[16]; // 128-bit tag GCM
+        var authTag = new byte[16];
 
         using var aesGcm = new AesGcm(keyBytes, 16);
         aesGcm.Encrypt(iv, plainBytes, cipherText, authTag);
@@ -65,14 +98,12 @@ public class EncryptionService : IEncryptionService
         };
     }
 
-    /// <summary>
-    /// Descriptografa e verifica autenticidade da mensagem.
-    /// Lança exceção se a tag GCM não bater (mensagem adulterada).
-    /// </summary>
     public string Decrypt(EncryptedPayload payload, string conversationKeyBase64)
     {
         var keyBytes = Convert.FromBase64String(conversationKeyBase64);
-        var cipherBytes = Convert.FromBase64String(payload.CipherText);
+        var cipherBytes = string.IsNullOrEmpty(payload.CipherText)
+            ? Array.Empty<byte>()
+            : Convert.FromBase64String(payload.CipherText);
         var iv = Convert.FromBase64String(payload.IV);
         var authTag = Convert.FromBase64String(payload.AuthTag);
 

@@ -29,6 +29,7 @@ public class VoiceRoom
     public Group? Group { get; set; }
     public int Position { get; set; } = 0;
     public int MaxParticipants { get; set; } = 25;
+    public bool IsChatPermanent { get; set; } = false; // false = temporário (em memória), true = permanente (banco)
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     // Participantes ativos (em memória via SignalR, não persiste)

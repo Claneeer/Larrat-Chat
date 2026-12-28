@@ -1,21 +1,39 @@
+@using Larrat.Core.DTOs
 @using Larrat.Core.Entities
 
-@* Componente reutilizável que renderiza o conteúdo de uma mensagem
-   dependendo do tipo (texto, imagem, áudio, arquivo, vídeo) *@
+@if (Message.ReplyTo != null)
+{
+    <div class="message-reply-preview">
+        <LarratIcon Name="reply" Size="12" />
+        <span>@(Message.ReplyTo.IsDeleted ? "Mensagem apagada" : $"Respondendo a {Message.ReplyTo.SenderName}")</span>
+    </div>
+}
 
 @if (Message.IsDeleted)
 {
-    <div class="message-bubble deleted">🚫 Esta mensagem foi apagada.</div>
+    <div class="message-bubble deleted">
+        <LarratIcon Name="ban" Size="14" /> Esta mensagem foi apagada.
+    </div>
 }
-else if (Message.Type == MessageType.Text)
+else if (Message.Type == MessageType.System)
 {
-    <div class="message-bubble">@DecryptedText</div>
+    <div class="message-bubble system-msg">
+        <LarratIcon Name="shield" Size="14" /> @(Message.EncryptedContent ?? DecryptedText)
+    </div>
+}
+else if (_isEditing)
+{
+    <div class="flex gap-2 items-center" style="margin-top:4px;">
+        <input class="form-input" style="padding:6px 10px;font-size:14px;" @bind="_editText" />
+        <button class="btn btn-primary btn-sm" @onclick="ConfirmEdit">Salvar</button>
+        <button class="btn btn-ghost btn-sm" @onclick="CancelEdit">Cancelar</button>
+    </div>
 }
 else if (Message.Type == MessageType.Audio && Message.Attachment != null)
 {
     <div class="attachment-card">
         <div class="audio-player">
-            <span style="font-size:20px;">🎵</span>
+            <LarratIcon Name="audio" Size="20" />
             <audio controls preload="metadata" style="flex:1;height:32px;">
                 <source src="/api/files/@Message.Attachment.Id/preview" type="@Message.Attachment.ContentType" />
             </audio>
@@ -23,6 +41,10 @@ else if (Message.Type == MessageType.Audio && Message.Attachment != null)
                 @FormatDuration(Message.Attachment.AudioDurationSeconds)
             </span>
         </div>
+        @if (!string.IsNullOrWhiteSpace(DecryptedText))
+        {
+            <div class="message-bubble" style="padding:6px 12px;">@DecryptedText</div>
+        }
     </div>
 }
 else if (Message.Type == MessageType.Image && Message.Attachment != null)
@@ -30,9 +52,9 @@ else if (Message.Type == MessageType.Image && Message.Attachment != null)
     <div class="attachment-card">
         <img class="attachment-image"
              src="/api/files/@Message.Attachment.Id/preview"
-             alt="@Message.Attachment.OriginalFileName"
+             alt="@Message.Attachment.FileName"
              loading="lazy" />
-        @if (!string.IsNullOrEmpty(DecryptedText))
+        @if (!string.IsNullOrWhiteSpace(DecryptedText))
         {
             <div class="message-bubble" style="padding:8px 12px;">@DecryptedText</div>
         }
@@ -44,61 +66,121 @@ else if (Message.Type == MessageType.Video && Message.Attachment != null)
         <video controls style="max-width:400px;max-height:300px;border-radius:var(--radius-md);" preload="metadata">
             <source src="/api/files/@Message.Attachment.Id/preview" type="@Message.Attachment.ContentType" />
         </video>
+        @if (!string.IsNullOrWhiteSpace(DecryptedText))
+        {
+            <div class="message-bubble" style="padding:8px 12px;">@DecryptedText</div>
+        }
     </div>
 }
 else if (Message.Attachment != null)
 {
     <div class="attachment-card">
         <div class="attachment-file">
-            <span class="attachment-file__icon">@GetFileIcon(Message.Attachment.ContentType)</span>
+            <span class="attachment-file__icon">
+                <LarratIcon Name="@GetFileIconName(Message.Attachment.ContentType)" Size="24" />
+            </span>
             <div class="attachment-file__info">
-                <div class="attachment-file__name">@Message.Attachment.OriginalFileName</div>
-                <div class="attachment-file__size">@FormatSize(Message.Attachment.FileSizeBytes)</div>
+                <div class="attachment-file__name">@Message.Attachment.FileName</div>
+                <div class="attachment-file__size">@FormatSize(Message.Attachment.SizeBytes)</div>
             </div>
             <a href="/api/files/@Message.Attachment.Id/download"
                class="btn btn-secondary btn-sm"
-               download="@Message.Attachment.OriginalFileName">
-                ⬇ Baixar
+               download="@Message.Attachment.FileName">
+                <LarratIcon Name="download" Size="14" /> Baixar
             </a>
         </div>
-        @if (!string.IsNullOrEmpty(DecryptedText))
+        @if (!string.IsNullOrWhiteSpace(DecryptedText))
         {
             <div class="message-bubble" style="padding:8px 12px;">@DecryptedText</div>
         }
     </div>
 }
+else
+{
+    <div class="message-bubble">
+        @DecryptedText
+        @if (Message.IsEdited)
+        {
+            <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">(editada)</span>
+        }
+    </div>
+}
 
-<!-- Reações -->
+@if (!Message.IsDeleted && Message.Type != MessageType.System && !_isEditing)
+{
+    <div class="message-actions">
+        <button class="msg-action-btn" title="Curtir" @onclick='() => OnToggleReaction.InvokeAsync((Message.Id, "👍"))'>👍</button>
+        <button class="msg-action-btn" title="Coração" @onclick='() => OnToggleReaction.InvokeAsync((Message.Id, "❤️"))'>❤️</button>
+        <button class="msg-action-btn" title="Rir" @onclick='() => OnToggleReaction.InvokeAsync((Message.Id, "😂"))'>😂</button>
+        <button class="msg-action-btn" title="Responder" @onclick="() => OnReply.InvokeAsync(Message)">
+            <LarratIcon Name="reply" Size="14" />
+        </button>
+        @if (IsOwnMessage && Message.Type == MessageType.Text)
+        {
+            <button class="msg-action-btn" title="Editar" @onclick="StartEdit">
+                <LarratIcon Name="edit" Size="14" />
+            </button>
+        }
+        @if (IsOwnMessage)
+        {
+            <button class="msg-action-btn" title="Apagar" @onclick="() => OnDelete.InvokeAsync(Message.Id)">
+                <LarratIcon Name="trash" Size="14" />
+            </button>
+        }
+    </div>
+}
+
 @if (Message.Reactions.Any())
 {
     <div class="message-reactions">
         @foreach (var reactionGroup in Message.Reactions.GroupBy(r => r.Emoji))
         {
-            <div class="reaction-pill" title="@string.Join(", ", reactionGroup.Select(r => r.User?.DisplayName))">
+            var reactedByMe = reactionGroup.Any(r => r.UserId == CurrentUserId);
+            <button type="button"
+                    class="reaction-pill @(reactedByMe ? "reacted" : "")"
+                    title="@string.Join(", ", reactionGroup.Select(r => r.DisplayName))"
+                    @onclick="() => OnToggleReaction.InvokeAsync((Message.Id, reactionGroup.Key))">
                 @reactionGroup.Key
                 <span style="font-weight:600">@reactionGroup.Count()</span>
-            </div>
+            </button>
         }
     </div>
 }
 
 @code {
-    [Parameter, EditorRequired] public Message Message { get; set; } = null!;
+    [Parameter, EditorRequired] public MessageDto Message { get; set; } = null!;
     [Parameter] public string? DecryptedText { get; set; }
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public EventCallback<MessageDto> OnReply { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string Emoji)> OnToggleReaction { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string NewText)> OnEdit { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
 
-    private string GetFileIcon(string contentType) => contentType switch
+    private bool IsOwnMessage => Message.SenderId == CurrentUserId;
+    private bool _isEditing;
+    private string _editText = string.Empty;
+
+    private void StartEdit() { _editText = DecryptedText ?? string.Empty; _isEditing = true; }
+    private void CancelEdit() => _isEditing = false;
+
+    private async Task ConfirmEdit()
     {
-        var ct when ct.StartsWith("image/") => "🖼️",
-        var ct when ct.StartsWith("audio/") => "🎵",
-        var ct when ct.StartsWith("video/") => "🎬",
-        "application/pdf" => "📄",
-        var ct when ct.Contains("zip") || ct.Contains("rar") => "🗜️",
-        var ct when ct.Contains("word") => "📝",
-        var ct when ct.Contains("excel") || ct.Contains("spreadsheet") => "📊",
-        _ => "📁"
+        var trimmed = _editText.Trim();
+        _isEditing = false;
+        if (!string.IsNullOrEmpty(trimmed) && trimmed != DecryptedText)
+            await OnEdit.InvokeAsync((Message.Id, trimmed));
+    }
+
+    private static string GetFileIconName(string contentType) => contentType switch
+    {
+        var ct when ct.StartsWith("image/") => "image",
+        var ct when ct.StartsWith("audio/") => "audio",
+        var ct when ct.StartsWith("video/") => "video-file",
+        "application/pdf" => "doc",
+        _ => "file"
     };
 
-    private string FormatSize(long bytes)
+    private static string FormatSize(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
         if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
@@ -106,7 +188,7 @@ else if (Message.Attachment != null)
         return $"{bytes / 1024.0 / 1024 / 1024:F2} GB";
     }
 
-    private string FormatDuration(double? seconds)
+    private static string FormatDuration(double? seconds)
     {
         if (!seconds.HasValue) return "";
         var s = (int)seconds.Value;

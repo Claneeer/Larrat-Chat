@@ -1,8 +1,10 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using Larrat.Core.Entities;
 using Larrat.Core.Services;
+using Larrat.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using System.Security.Claims;
 
 namespace Larrat.Web.Hubs;
 
@@ -10,62 +12,57 @@ namespace Larrat.Web.Hubs;
 public class ChatHub : Hub
 {
     private readonly IMessageService _messageService;
-    private readonly IEncryptionService _encryptionService;
-    private readonly IConfiguration _configuration;
+    private readonly IGroupService _groupService;
+    private readonly IPresenceTracker _presenceTracker;
+    private readonly IChatEventBus _eventBus;
 
-    // Mapeamento userId -> connectionId (em memória - em produção usar Redis)
-    private static readonly Dictionary<string, HashSet<string>> _userConnections = new();
-    private static readonly object _lockObj = new();
-
-    public ChatHub(IMessageService messageService, IEncryptionService encryptionService, IConfiguration configuration)
+    public ChatHub(
+        IMessageService messageService,
+        IGroupService groupService,
+        IPresenceTracker presenceTracker,
+        IChatEventBus eventBus)
     {
         _messageService = messageService;
-        _encryptionService = encryptionService;
-        _configuration = configuration;
+        _groupService = groupService;
+        _presenceTracker = presenceTracker;
+        _eventBus = eventBus;
     }
 
     public override async Task OnConnectedAsync()
     {
         var userId = GetUserId();
-        lock (_lockObj)
+        var cameOnline = _presenceTracker.Connect(userId, Context.ConnectionId);
+        if (cameOnline)
         {
-            if (!_userConnections.ContainsKey(userId))
-                _userConnections[userId] = new HashSet<string>();
-            _userConnections[userId].Add(Context.ConnectionId);
+            await Clients.Others.SendAsync("UserStatusChanged", userId, "Online");
+            await _eventBus.PublishUserStatusChangedAsync(userId, true);
         }
 
-        // Notifica contatos que o usuário ficou online
-        await Clients.Others.SendAsync("UserStatusChanged", userId, "Online");
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var userId = GetUserId();
-        lock (_lockObj)
+        var wentOffline = _presenceTracker.Disconnect(userId, Context.ConnectionId);
+        if (wentOffline)
         {
-            if (_userConnections.ContainsKey(userId))
-            {
-                _userConnections[userId].Remove(Context.ConnectionId);
-                if (_userConnections[userId].Count == 0)
-                    _userConnections.Remove(userId);
-            }
-        }
-
-        // Se não tem mais conexões, está offline
-        bool isOffline;
-        lock (_lockObj) { isOffline = !_userConnections.ContainsKey(userId); }
-        if (isOffline)
             await Clients.Others.SendAsync("UserStatusChanged", userId, "Offline");
+            await _eventBus.PublishUserStatusChangedAsync(userId, false);
+        }
 
         await base.OnDisconnectedAsync(exception);
     }
 
-    /// <summary>
-    /// Entra em um canal de grupo (grupo SignalR).
-    /// </summary>
     public async Task JoinChannel(string channelId)
     {
+        var userId = GetUserId();
+        if (!Guid.TryParse(channelId, out var channelGuid))
+            throw new HubException("Canal inválido.");
+
+        if (!await _groupService.IsUserInChannelAsync(userId, channelGuid))
+            throw new HubException("Acesso negado ao canal.");
+
         await Groups.AddToGroupAsync(Context.ConnectionId, $"channel-{channelId}");
     }
 
@@ -74,10 +71,6 @@ public class ChatHub : Hub
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"channel-{channelId}");
     }
 
-    /// <summary>
-    /// Envia mensagem para um canal de grupo.
-    /// A mensagem já vem criptografada do cliente (AES-256-GCM).
-    /// </summary>
     public async Task SendChannelMessage(
         string channelId,
         string encryptedContent,
@@ -88,45 +81,23 @@ public class ChatHub : Hub
         string? replyToId = null)
     {
         var userId = GetUserId();
+        if (!Guid.TryParse(channelId, out var channelGuid))
+            throw new HubException("Canal inválido.");
+
+        if (!await _groupService.IsUserInChannelAsync(userId, channelGuid))
+            throw new HubException("Acesso negado ao canal.");
+
         var type = Enum.TryParse<MessageType>(messageType, out var mt) ? mt : MessageType.Text;
+        Guid? attGuid = Guid.TryParse(attachmentId, out var parsedAtt) ? parsedAtt : null;
+        Guid? replyGuid = Guid.TryParse(replyToId, out var parsedReply) ? parsedReply : null;
 
-        var message = await _messageService.SendChannelMessageAsync(
-            userId,
-            Guid.Parse(channelId),
-            encryptedContent, iv, authTag,
-            type,
-            attachmentId != null ? Guid.Parse(attachmentId) : null,
-            replyToId != null ? Guid.Parse(replyToId) : null
-        );
+        var dto = await _messageService.SendChannelMessageDtoAsync(
+            userId, channelGuid, encryptedContent, iv, authTag, type, attGuid, replyGuid);
 
-        // Envia para todos no canal
-        await Clients.Group($"channel-{channelId}").SendAsync("ReceiveChannelMessage", new
-        {
-            id = message.Id,
-            channelId,
-            senderId = message.SenderId,
-            senderName = message.Sender?.DisplayName,
-            senderAvatar = message.Sender?.AvatarUrl,
-            encryptedContent,
-            iv,
-            authTag,
-            type = message.Type.ToString(),
-            attachment = message.Attachment != null ? new
-            {
-                id = message.Attachment.Id,
-                fileName = message.Attachment.OriginalFileName,
-                contentType = message.Attachment.ContentType,
-                sizeBytes = message.Attachment.FileSizeBytes,
-                category = message.Attachment.Category.ToString()
-            } : null,
-            replyToId,
-            sentAt = message.SentAt
-        });
+        await Clients.Group($"channel-{channelId}").SendAsync("ReceiveChannelMessage", dto);
+        await _eventBus.PublishChannelMessageAsync(channelGuid, dto);
     }
 
-    /// <summary>
-    /// Envia mensagem direta para outro usuário.
-    /// </summary>
     public async Task SendDirectMessage(
         string conversationId,
         string targetUserId,
@@ -134,81 +105,82 @@ public class ChatHub : Hub
         string iv,
         string authTag,
         string messageType = "Text",
-        string? attachmentId = null)
+        string? attachmentId = null,
+        string? replyToId = null)
     {
         var userId = GetUserId();
+        if (!Guid.TryParse(conversationId, out var convGuid))
+            throw new HubException("Conversa inválida.");
+
+        if (!await _messageService.IsUserInConversationAsync(userId, convGuid))
+            throw new HubException("Acesso negado à conversa.");
+
         var type = Enum.TryParse<MessageType>(messageType, out var mt) ? mt : MessageType.Text;
+        Guid? attGuid = Guid.TryParse(attachmentId, out var parsedAtt) ? parsedAtt : null;
+        Guid? replyGuid = Guid.TryParse(replyToId, out var parsedReply) ? parsedReply : null;
 
-        var message = await _messageService.SendDirectMessageAsync(
-            userId,
-            Guid.Parse(conversationId),
-            encryptedContent, iv, authTag,
-            type,
-            attachmentId != null ? Guid.Parse(attachmentId) : null
-        );
+        var dto = await _messageService.SendDirectMessageDtoAsync(
+            userId, convGuid, encryptedContent, iv, authTag, type, attGuid, replyGuid);
 
-        var payload = new
-        {
-            id = message.Id,
-            conversationId,
-            senderId = userId,
-            senderName = message.Sender?.DisplayName,
-            senderAvatar = message.Sender?.AvatarUrl,
-            encryptedContent,
-            iv,
-            authTag,
-            type = message.Type.ToString(),
-            sentAt = message.SentAt
-        };
-
-        // Entrega para o destinatário (todas as conexões dele)
-        await DeliverToUserAsync(targetUserId, "ReceiveDirectMessage", payload);
-        // Confirma para o remetente
-        await Clients.Caller.SendAsync("ReceiveDirectMessage", payload);
+        await DeliverToUserAsync(targetUserId, "ReceiveDirectMessage", dto);
+        await Clients.Caller.SendAsync("ReceiveDirectMessage", dto);
+        await _eventBus.PublishDirectMessageAsync(convGuid, dto);
     }
 
-    /// <summary>
-    /// Notifica que o usuário está digitando.
-    /// </summary>
     public async Task SendTyping(string channelId, bool isTyping)
     {
         var userId = GetUserId();
-        await Clients.OthersInGroup($"channel-{channelId}").SendAsync("UserTyping", channelId, userId, isTyping);
+        if (!Guid.TryParse(channelId, out var channelGuid))
+            return;
+
+        if (!await _groupService.IsUserInChannelAsync(userId, channelGuid))
+            return;
+
+        var displayName = Context.User?.FindFirstValue("displayName") ?? "Usuário";
+        await Clients.OthersInGroup($"channel-{channelId}").SendAsync("UserTyping", channelId, userId, displayName, isTyping);
+        await _eventBus.PublishUserTypingAsync(channelGuid, userId, displayName, isTyping);
     }
 
-    /// <summary>
-    /// Adiciona reação a uma mensagem.
-    /// </summary>
     public async Task AddReaction(string messageId, string emoji, string channelId)
     {
         var userId = GetUserId();
-        await _messageService.AddReactionAsync(Guid.Parse(messageId), userId, emoji);
-        await Clients.Group($"channel-{channelId}").SendAsync("ReactionAdded", messageId, userId, emoji);
+        if (!Guid.TryParse(messageId, out var msgGuid) || !Guid.TryParse(channelId, out var channelGuid))
+            throw new HubException("Parâmetros inválidos.");
+
+        if (!await _groupService.IsUserInChannelAsync(userId, channelGuid))
+            throw new HubException("Acesso negado ao canal.");
+
+        var displayName = Context.User?.FindFirstValue("displayName") ?? "Usuário";
+        await _messageService.AddReactionAsync(msgGuid, userId, emoji);
+        await Clients.Group($"channel-{channelId}").SendAsync("ReactionAdded", messageId, userId, displayName, emoji);
+        await _eventBus.PublishReactionChangedAsync(channelGuid, msgGuid, userId, displayName, emoji, true);
     }
 
     public async Task RemoveReaction(string messageId, string emoji, string channelId)
     {
         var userId = GetUserId();
-        await _messageService.RemoveReactionAsync(Guid.Parse(messageId), userId, emoji);
-        await Clients.Group($"channel-{channelId}").SendAsync("ReactionRemoved", messageId, userId, emoji);
+        if (!Guid.TryParse(messageId, out var msgGuid) || !Guid.TryParse(channelId, out var channelGuid))
+            throw new HubException("Parâmetros inválidos.");
+
+        if (!await _groupService.IsUserInChannelAsync(userId, channelGuid))
+            throw new HubException("Acesso negado ao canal.");
+
+        var displayName = Context.User?.FindFirstValue("displayName") ?? "Usuário";
+        await _messageService.RemoveReactionAsync(msgGuid, userId, emoji);
+        await Clients.Group($"channel-{channelId}").SendAsync("ReactionRemoved", messageId, userId, displayName, emoji);
+        await _eventBus.PublishReactionChangedAsync(channelGuid, msgGuid, userId, displayName, emoji, false);
     }
 
-    // Helper: obtém userId do ClaimsPrincipal
     private string GetUserId()
         => Context.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+           ?? Context.User?.FindFirstValue(JwtRegisteredClaimNames.Sub)
            ?? throw new HubException("Usuário não autenticado.");
 
     private async Task DeliverToUserAsync(string targetUserId, string method, object payload)
     {
-        List<string> connectionIds;
-        lock (_lockObj)
+        foreach (var connId in _presenceTracker.GetConnections(targetUserId))
         {
-            connectionIds = _userConnections.TryGetValue(targetUserId, out var ids)
-                ? ids.ToList()
-                : new List<string>();
-        }
-
-        foreach (var connId in connectionIds)
             await Clients.Client(connId).SendAsync(method, payload);
+        }
     }
 }

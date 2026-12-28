@@ -6,11 +6,13 @@ public class Message
     public string SenderId { get; set; } = string.Empty;
     public ApplicationUser? Sender { get; set; }
 
-    // Destino: pode ser canal de grupo OU conversa direta
+    // Destino: pode ser canal de grupo, conversa direta OU chat permanente de sala de voz
     public Guid? ChannelId { get; set; }
     public Channel? Channel { get; set; }
     public Guid? DirectConversationId { get; set; }
     public DirectConversation? DirectConversation { get; set; }
+    public Guid? VoiceRoomId { get; set; }
+    public VoiceRoom? VoiceRoom { get; set; }
 
     // Conteúdo criptografado (AES-256-GCM)
     public string? EncryptedContent { get; set; }

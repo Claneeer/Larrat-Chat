@@ -1,11 +1,4 @@
 @page "/login"
-@using Larrat.Core.Entities
-@using Larrat.Core.Services
-@using Microsoft.AspNetCore.Identity
-@inject SignInManager<ApplicationUser> SignInManager
-@inject UserManager<ApplicationUser> UserManager
-@inject ITokenService TokenService
-@inject NavigationManager Nav
 @inject IJSRuntime JS
 @rendermode InteractiveServer
 
@@ -15,16 +8,15 @@
     <div class="auth-bg-effect"></div>
 
     <div class="auth-card">
-        <!-- Logo -->
         <div class="auth-logo">
-            <div class="auth-logo__mark">L</div>
+            <LarratIcon Name="logo" Size="48" />
             <div class="auth-logo__text">Larrat<span>.</span></div>
         </div>
 
         @if (!string.IsNullOrEmpty(_errorMessage))
         {
-            <div class="toast" style="margin-bottom:16px;position:relative;top:auto;right:auto;animation:none;">
-                <span>⚠️</span>
+            <div class="toast error" style="margin-bottom:16px;position:relative;top:auto;right:auto;animation:none;max-width:none;">
+                <LarratIcon Name="warning" Size="16" />
                 <span>@_errorMessage</span>
             </div>
         }
@@ -47,14 +39,7 @@
             </div>
 
             <button type="submit" class="btn btn-primary btn-block btn-lg" style="margin-top:8px" disabled="@_isLoading">
-                @if (_isLoading)
-                {
-                    <span>Entrando...</span>
-                }
-                else
-                {
-                    <span>Entrar</span>
-                }
+                @(_isLoading ? "Entrando..." : "Entrar")
             </button>
         </EditForm>
 
@@ -79,29 +64,22 @@
 
         try
         {
-            var user = await UserManager.FindByEmailAsync(_model.Email);
-            if (user == null)
+            var result = await JS.InvokeAsync<AuthResponse>(
+                "LarratInterop.authPost",
+                "/api/auth/login",
+                new { email = _model.Email, password = _model.Password });
+
+            if (!result.Ok)
             {
-                _errorMessage = "E-mail ou senha incorretos.";
+                _errorMessage = result.Error ?? "E-mail ou senha incorretos.";
                 return;
             }
 
-            var result = await SignInManager.CheckPasswordSignInAsync(user, _model.Password, lockoutOnFailure: false);
-            if (!result.Succeeded)
-            {
-                _errorMessage = "E-mail ou senha incorretos.";
-                return;
-            }
-
-            var roles = await UserManager.GetRolesAsync(user);
-            var token = TokenService.GenerateAccessToken(user, roles);
-            var refreshToken = TokenService.GenerateRefreshToken();
-
-            // Armazena tokens no localStorage via JS
-            await JS.InvokeVoidAsync("localStorage.setItem", "larrat_token", token);
-            await JS.InvokeVoidAsync("localStorage.setItem", "larrat_refresh", refreshToken);
-
-            Nav.NavigateTo("/", forceLoad: true);
+            await JS.InvokeVoidAsync("LarratInterop.navigateTo", "/");
+        }
+        catch
+        {
+            _errorMessage = "Não foi possível conectar ao servidor. Tente novamente.";
         }
         finally
         {
@@ -109,7 +87,9 @@
         }
     }
 
-    private class LoginModel
+    private sealed class AuthResponse { public bool Ok { get; set; } public int Status { get; set; } public string? Error { get; set; } }
+
+    private sealed class LoginModel
     {
         [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "E-mail é obrigatório.")]
         [System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "E-mail inválido.")]

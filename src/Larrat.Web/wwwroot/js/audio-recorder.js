@@ -1,31 +1,43 @@
 /**
- * Larrat Audio Recorder
- * Usa MediaRecorder API para gravar áudio in-app e enviar como arquivo.
+ * Larrat Audio Recorder, Crypto Utilities & Blazor Interop
  */
+
+function uint8ArrayToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.subarray(i, i + chunkSize);
+        binary += String.fromCharCode.apply(null, chunk);
+    }
+    return btoa(binary);
+}
 
 const LarratAudioRecorder = (() => {
     let mediaRecorder = null;
     let audioChunks = [];
     let startTime = null;
-    let timerInterval = null;
 
     async function start() {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: true,
+                noiseSuppression: true
+            }
+        });
         audioChunks = [];
         startTime = Date.now();
 
-        // Prefer opus/webm, fallback para outros formatos
         const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
             ? 'audio/webm;codecs=opus'
             : MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
                 ? 'audio/ogg;codecs=opus'
                 : 'audio/webm';
 
-        mediaRecorder = new MediaRecorder(stream, { mimeType });
+        mediaRecorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
         mediaRecorder.ondataavailable = e => {
             if (e.data.size > 0) audioChunks.push(e.data);
         };
-        mediaRecorder.start(100); // captura a cada 100ms
+        mediaRecorder.start(250);
 
         return {
             mimeType,
@@ -61,7 +73,6 @@ const LarratAudioRecorder = (() => {
         return mediaRecorder?.state === 'recording';
     }
 
-    // Converte blob para File para upload
     function blobToFile(blob, filename = 'audio.webm') {
         return new File([blob], filename, { type: blob.type });
     }
@@ -71,10 +82,6 @@ const LarratAudioRecorder = (() => {
 
 window.LarratAudioRecorder = LarratAudioRecorder;
 
-/**
- * Utilitários de criptografia AES-256-GCM no browser.
- * Espelha o EncryptionService do servidor.
- */
 const LarratCrypto = (() => {
     async function deriveKey(secret, conversationId) {
         const encoder = new TextEncoder();
@@ -100,7 +107,7 @@ const LarratCrypto = (() => {
 
     async function encrypt(plainText, key) {
         const encoder = new TextEncoder();
-        const iv = crypto.getRandomValues(new Uint8Array(12)); // 96-bit IV para GCM
+        const iv = crypto.getRandomValues(new Uint8Array(12));
 
         const cipherBuffer = await crypto.subtle.encrypt(
             { name: 'AES-GCM', iv, tagLength: 128 },
@@ -108,15 +115,14 @@ const LarratCrypto = (() => {
             encoder.encode(plainText)
         );
 
-        // GCM retorna ciphertext + authTag concatenados
         const cipherArray = new Uint8Array(cipherBuffer);
-        const cipherText = cipherArray.slice(0, cipherArray.length - 16);
-        const authTag = cipherArray.slice(-16);
+        const cipherText = cipherArray.subarray(0, cipherArray.length - 16);
+        const authTag = cipherArray.subarray(cipherArray.length - 16);
 
         return {
-            cipherText: btoa(String.fromCharCode(...cipherText)),
-            iv: btoa(String.fromCharCode(...iv)),
-            authTag: btoa(String.fromCharCode(...authTag))
+            cipherText: uint8ArrayToBase64(cipherText),
+            iv: uint8ArrayToBase64(iv),
+            authTag: uint8ArrayToBase64(authTag)
         };
     }
 
@@ -125,7 +131,6 @@ const LarratCrypto = (() => {
         const iv = Uint8Array.from(atob(ivB64), c => c.charCodeAt(0));
         const authTag = Uint8Array.from(atob(authTagB64), c => c.charCodeAt(0));
 
-        // Concatena ciphertext + authTag (formato SubtleCrypto)
         const combined = new Uint8Array(cipherBytes.length + authTag.length);
         combined.set(cipherBytes);
         combined.set(authTag, cipherBytes.length);
@@ -144,52 +149,167 @@ const LarratCrypto = (() => {
 
 window.LarratCrypto = LarratCrypto;
 
-/**
- * Interop para Blazor: funções chamadas via JSRuntime.InvokeAsync
- */
 window.LarratInterop = {
-    // Foca em elemento
     focusElement: (elementId) => {
         document.getElementById(elementId)?.focus();
     },
 
-    // Rola chat para baixo
     scrollToBottom: (elementId) => {
         const el = document.getElementById(elementId);
         if (el) el.scrollTop = el.scrollHeight;
     },
 
-    // Copia texto para clipboard
     copyToClipboard: async (text) => {
         await navigator.clipboard.writeText(text);
     },
 
-    // Formata tamanho de arquivo
-    formatFileSize: (bytes) => {
-        if (bytes < 1024) return `${bytes} B`;
-        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-        if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-        return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    navigateTo: (url) => {
+        window.location.href = url;
     },
 
-    // Inicia gravação de áudio
+    // Requisições de autenticação usando cookies HttpOnly
+    authPost: async (url, payload) => {
+        const response = await fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload ? JSON.stringify(payload) : null
+        });
+
+        let data = null;
+        try {
+            data = await response.json();
+        } catch {
+            data = null;
+        }
+
+        return {
+            ok: response.ok,
+            status: response.status,
+            error: data?.error ?? null
+        };
+    },
+
+    // Upload direto via XHR (evita trafegar arquivos pelo WebSocket do Blazor)
+    uploadFile: (inputId, dotNetRef) => {
+        return new Promise((resolve) => {
+            const input = document.getElementById(inputId);
+            if (!input || !input.files || input.files.length === 0) {
+                resolve({ ok: false, error: 'Nenhum arquivo selecionado.' });
+                return;
+            }
+
+            const file = input.files[0];
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/files/upload', true);
+            xhr.withCredentials = true;
+
+            xhr.upload.onprogress = (evt) => {
+                if (evt.lengthComputable && dotNetRef) {
+                    const pct = Math.round((evt.loaded / evt.total) * 100);
+                    dotNetRef.invokeMethodAsync('OnUploadProgress', pct, file.name).catch(() => {});
+                }
+            };
+
+            xhr.onload = () => {
+                input.value = '';
+                try {
+                    const data = JSON.parse(xhr.responseText || '{}');
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        resolve({
+                            ok: true,
+                            id: data.id,
+                            fileName: data.fileName,
+                            contentType: data.contentType,
+                            sizeBytes: data.sizeBytes,
+                            category: data.category
+                        });
+                    } else {
+                        resolve({ ok: false, error: data.error || `Falha no upload (${xhr.status}).` });
+                    }
+                } catch {
+                    resolve({ ok: false, error: `Falha no upload (${xhr.status}).` });
+                }
+            };
+
+            xhr.onerror = () => {
+                input.value = '';
+                resolve({ ok: false, error: 'Erro de rede no upload.' });
+            };
+
+            xhr.send(formData);
+        });
+    },
+
     startRecording: () => LarratAudioRecorder.start(),
 
-    // Para e retorna blob
-    stopRecording: () => LarratAudioRecorder.stop(),
+    stopAndUploadRecording: async () => {
+        const result = await LarratAudioRecorder.stop();
+        if (!result || !result.blob || result.blob.size === 0) {
+            return { ok: false, error: 'Gravação vazia.' };
+        }
 
-    // Cancela gravação
+        const ext = result.blob.type.includes('ogg') ? 'ogg' : 'webm';
+        const file = LarratAudioRecorder.blobToFile(result.blob, `audio-${Date.now()}.${ext}`);
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const response = await fetch('/api/files/upload', {
+            method: 'POST',
+            credentials: 'include',
+            body: formData
+        });
+
+        let data = {};
+        try { data = await response.json(); } catch { /* noop */ }
+
+        if (!response.ok) {
+            return { ok: false, error: data.error || 'Erro ao enviar áudio.' };
+        }
+
+        return {
+            ok: true,
+            id: data.id,
+            fileName: data.fileName,
+            contentType: data.contentType,
+            sizeBytes: data.sizeBytes,
+            category: data.category || 'Audio',
+            duration: result.duration
+        };
+    },
+
     cancelRecording: () => LarratAudioRecorder.cancel(),
-
     isRecording: () => LarratAudioRecorder.isRecording(),
 
-    // WebRTC
-    initWebRTC: (connection) => LarratWebRTC.init(connection),
-    joinVoiceRoom: (roomId, withVideo) => LarratWebRTC.joinRoom(roomId, withVideo),
+    // WebRTC (SignalR criado no próprio JS)
+    joinVoiceRoom: (roomId, withVideo, iceServers) => LarratWebRTC.joinRoom(roomId, withVideo, iceServers),
     leaveVoiceRoom: () => LarratWebRTC.leaveRoom(),
     toggleMute: () => LarratWebRTC.toggleMute(),
     toggleVideo: () => LarratWebRTC.toggleVideo(),
     startScreenShare: () => LarratWebRTC.startScreenShare(),
     stopScreenShare: () => LarratWebRTC.stopScreenShare(),
+    attachLocalCamera: (videoElId) => LarratWebRTC.attachLocalCamera(videoElId),
+    attachRemoteCamera: (userId, videoElId) => LarratWebRTC.attachRemoteCamera(userId, videoElId),
+    attachWatchStream: (userId, videoElId, isLocal) => LarratWebRTC.attachWatchStream(userId, videoElId, isLocal),
+    detachWatchStream: (videoElId) => LarratWebRTC.detachWatchStream(videoElId),
     createSubRoom: (name) => LarratWebRTC.createSubRoom(name),
+
+    // Modo hardware fraco (low-spec CSS)
+    setLowSpecMode: (enabled) => {
+        document.body.classList.toggle('low-spec', !!enabled);
+        try { localStorage.setItem('larrat_low_spec', enabled ? '1' : '0'); } catch { /* noop */ }
+    },
+
+    getLowSpecMode: () => {
+        try {
+            const enabled = localStorage.getItem('larrat_low_spec') === '1';
+            document.body.classList.toggle('low-spec', enabled);
+            return enabled;
+        } catch {
+            return false;
+        }
+    }
 };

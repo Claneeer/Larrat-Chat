@@ -3,4 +3,7 @@
     <Project Path="src/Larrat.Core/Larrat.Core.csproj" />
     <Project Path="src/Larrat.Web/Larrat.Web.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Larrat.Tests/Larrat.Tests.csproj" />
+  </Folder>
 </Solution>

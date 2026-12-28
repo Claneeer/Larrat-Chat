@@ -1,0 +1,141 @@
+@using Larrat.Web.Services
+@inject IJSRuntime JS
+
+<div class="voice-stage">
+    <div class="voice-stage__header">
+        <div class="flex items-center gap-2">
+            <LarratIcon Name="voice" Size="20" />
+            <span class="font-bold">@RoomName</span>
+            <span class="badge badge-online">@Participants.Count na call</span>
+        </div>
+        <button class="btn btn-secondary btn-sm" @onclick="OnBackToChat">
+            <LarratIcon Name="chat" Size="14" /> Ver canais de texto
+        </button>
+    </div>
+
+    <div class="voice-stage__grid">
+        @* Quadrado separado para cada Transmissão de Tela ativa (com botão "Assistir") *@
+        @foreach (var sharer in Participants.Where(p => p.IsScreenSharing))
+        {
+            var isWatching = _watchingUserId == sharer.UserId;
+            var isLocalShare = sharer.UserId == CurrentUserId;
+            <div class="voice-tile voice-tile--stream">
+                <div class="voice-tile__stream-badge">AO VIVO</div>
+                @if (isWatching)
+                {
+                    <video id="watch-stream-video-@sharer.UserId" autoplay playsinline class="voice-tile__video"></video>
+                    <div class="voice-tile__overlay-bar">
+                        <span>Transmissão de @sharer.DisplayName</span>
+                        <button class="btn btn-danger btn-sm" @onclick="() => StopWatchingAsync(sharer.UserId)">
+                            <LarratIcon Name="eye-off" Size="14" /> Parar
+                        </button>
+                    </div>
+                }
+                else
+                {
+                    <div class="voice-tile__stream-placeholder">
+                        <LarratIcon Name="screen" Size="42" />
+                        <div class="font-semibold">@sharer.DisplayName está transmitindo a tela</div>
+                        <button class="btn btn-primary btn-sm mt-2" @onclick="() => WatchStreamAsync(sharer.UserId, isLocalShare)">
+                            <LarratIcon Name="eye" Size="14" /> Assistir transmissão
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
+        @* Quadrados de participantes (substituído pela câmera quando ligada) *@
+        @foreach (var participant in Participants)
+        {
+            var isLocal = participant.UserId == CurrentUserId;
+            var videoElId = $"cam-video-{participant.UserId}";
+            <div class="voice-tile @(participant.IsMuted ? "muted" : "")" id="voice-tile-@participant.UserId">
+                @if (participant.IsVideoEnabled)
+                {
+                    <video id="@videoElId" autoplay playsinline muted class="voice-tile__video"></video>
+                }
+                else
+                {
+                    <div class="voice-tile__avatar">
+                        @(string.IsNullOrEmpty(participant.DisplayName) ? "?" : participant.DisplayName.Substring(0, 1).ToUpper())
+                    </div>
+                }
+
+                <div class="voice-tile__footer">
+                    <span class="truncate">@participant.DisplayName @(isLocal ? "(você)" : "")</span>
+                    <LarratIcon Name="@(participant.IsMuted ? "mic-off" : "mic")" Size="15" />
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="voice-stage__controls">
+        <button class="voice-ctrl-btn @(IsMuted ? "muted" : "")" @onclick="OnToggleMute" title="@(IsMuted ? "Desmutar" : "Mutar")">
+            <LarratIcon Name="@(IsMuted ? "mic-off" : "mic")" Size="18" />
+        </button>
+        <button class="voice-ctrl-btn @(IsVideoOn ? "active" : "")" @onclick="OnToggleVideo" title="Câmera">
+            <LarratIcon Name="@(IsVideoOn ? "camera" : "camera-off")" Size="18" />
+        </button>
+        <button class="voice-ctrl-btn @(IsScreenSharing ? "active" : "")" @onclick="OnToggleScreenShare" title="@(IsScreenSharing ? "Parar transmissão" : "Transmitir tela")">
+            <LarratIcon Name="screen" Size="18" />
+        </button>
+        <button class="voice-ctrl-btn" @onclick="OnCreateSubRoom" title="Criar sub-sala">
+            <LarratIcon Name="plus" Size="18" />
+        </button>
+        <button class="voice-ctrl-btn disconnect" @onclick="OnLeave" title="Desconectar">
+            <LarratIcon Name="disconnect" Size="18" />
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string RoomName { get; set; } = string.Empty;
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<VoiceParticipantState> Participants { get; set; } = Array.Empty<VoiceParticipantState>();
+    [Parameter] public bool IsMuted { get; set; }
+    [Parameter] public bool IsVideoOn { get; set; }
+    [Parameter] public bool IsScreenSharing { get; set; }
+    [Parameter] public EventCallback OnToggleMute { get; set; }
+    [Parameter] public EventCallback OnToggleVideo { get; set; }
+    [Parameter] public EventCallback OnToggleScreenShare { get; set; }
+    [Parameter] public EventCallback OnCreateSubRoom { get; set; }
+    [Parameter] public EventCallback OnLeave { get; set; }
+    [Parameter] public EventCallback OnBackToChat { get; set; }
+
+    private string? _watchingUserId;
+    private bool _pendingAttachWatch;
+    private bool _pendingWatchIsLocal;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Anexa câmeras ativas aos respectivos quadrados
+        foreach (var p in Participants.Where(x => x.IsVideoEnabled))
+        {
+            var videoElId = $"cam-video-{p.UserId}";
+            if (p.UserId == CurrentUserId)
+                await JS.InvokeVoidAsync("LarratInterop.attachLocalCamera", videoElId);
+            else
+                await JS.InvokeVoidAsync("LarratInterop.attachRemoteCamera", p.UserId, videoElId);
+        }
+
+        if (_pendingAttachWatch && _watchingUserId != null)
+        {
+            _pendingAttachWatch = false;
+            await JS.InvokeVoidAsync("LarratInterop.attachWatchStream", _watchingUserId, $"watch-stream-video-{_watchingUserId}", _pendingWatchIsLocal);
+        }
+    }
+
+    private Task WatchStreamAsync(string userId, bool isLocal)
+    {
+        _watchingUserId = userId;
+        _pendingWatchIsLocal = isLocal;
+        _pendingAttachWatch = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task StopWatchingAsync(string userId)
+    {
+        await JS.InvokeVoidAsync("LarratInterop.detachWatchStream", $"watch-stream-video-{userId}");
+        _watchingUserId = null;
+    }
+}

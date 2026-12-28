@@ -12,6 +12,7 @@ public interface ITokenService
 {
     string GenerateAccessToken(ApplicationUser user, IList<string> roles);
     string GenerateRefreshToken();
+    string HashRefreshToken(string refreshToken);
     ClaimsPrincipal? GetPrincipalFromExpiredToken(string token);
 }
 
@@ -35,6 +36,7 @@ public class TokenService : ITokenService
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id),
+            new(ClaimTypes.NameIdentifier, user.Id),
             new(JwtRegisteredClaimNames.Email, user.Email ?? ""),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new("displayName", user.DisplayName),
@@ -62,9 +64,14 @@ public class TokenService : ITokenService
     public string GenerateRefreshToken()
     {
         var randomBytes = new byte[64];
-        using var rng = RandomNumberGenerator.Create();
-        rng.GetBytes(randomBytes);
+        RandomNumberGenerator.Fill(randomBytes);
         return Convert.ToBase64String(randomBytes);
+    }
+
+    public string HashRefreshToken(string refreshToken)
+    {
+        var bytes = Encoding.UTF8.GetBytes(refreshToken);
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     }
 
     public ClaimsPrincipal? GetPrincipalFromExpiredToken(string token)
@@ -81,7 +88,7 @@ public class TokenService : ITokenService
             ValidIssuer = jwtSettings["Issuer"],
             ValidateAudience = true,
             ValidAudience = jwtSettings["Audience"],
-            ValidateLifetime = false // Permitir token expirado para refresh
+            ValidateLifetime = false
         };
 
         var tokenHandler = new JwtSecurityTokenHandler();
@@ -94,7 +101,10 @@ public class TokenService : ITokenService
                 return principal;
             }
         }
-        catch { }
+        catch
+        {
+            // Token inválido ou corrompido
+        }
 
         return null;
     }

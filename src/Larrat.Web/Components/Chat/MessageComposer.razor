@@ -1,0 +1,254 @@
+@implements IDisposable
+@using Larrat.Core.DTOs
+@using Larrat.Core.Entities
+@inject IJSRuntime JS
+
+<div class="message-input-area">
+    @if (ReplyToMessage != null)
+    {
+        <div class="message-input-reply">
+            <div class="message-input-reply__bar"></div>
+            <span>Respondendo a <strong>@ReplyToMessage.SenderName</strong></span>
+            <button class="btn btn-ghost btn-icon btn-sm" @onclick="OnClearReply"><LarratIcon Name="close" Size="13" /></button>
+        </div>
+    }
+
+    @if (_pendingAttachment != null)
+    {
+        <div class="pending-attachment">
+            <span class="flex items-center gap-2"><LarratIcon Name="attach" Size="15" /> <strong>@_pendingAttachment.FileName</strong> (@_pendingAttachment.Type)</span>
+            <button class="btn btn-ghost btn-icon btn-sm" @onclick="ClearAttachment"><LarratIcon Name="close" Size="13" /></button>
+        </div>
+    }
+
+    @if (!string.IsNullOrEmpty(_errorMessage))
+    {
+        <div class="flex items-center gap-1" style="font-size:12px;color:var(--danger);margin-bottom:6px;">
+            <LarratIcon Name="warning" Size="13" /> @_errorMessage
+        </div>
+    }
+
+    <div class="message-input-wrapper">
+        <div class="message-input-main">
+            <div class="message-input-actions">
+                <label class="message-input-btn" for="chat-file-input" data-tooltip="Enviar arquivo" id="btn-file-upload">
+                    <LarratIcon Name="attach" Size="20" />
+                </label>
+                <input id="chat-file-input" type="file" style="display:none" @onchange="HandleFileSelected" />
+
+                <button class="message-input-btn @(_isRecording ? "recording" : "")"
+                        @onclick="ToggleRecording"
+                        data-tooltip="@(_isRecording ? "Parar e enviar áudio" : "Gravar áudio")"
+                        id="btn-record-audio">
+                    <LarratIcon Name="mic" Size="20" />
+                </button>
+            </div>
+
+            <textarea class="message-textarea"
+                      id="message-input"
+                      placeholder="@Placeholder"
+                      @bind="_messageText"
+                      @onkeydown="HandleKeyDown"
+                      rows="1"></textarea>
+
+            @if (_isRecording)
+            {
+                <div class="recording-indicator">
+                    <div class="recording-dot"></div>
+                    <span>@_recordingDuration</span>
+                </div>
+            }
+
+            <button class="message-send-btn"
+                    @onclick="SendAsync"
+                    id="btn-send-message">
+                <LarratIcon Name="send" Size="18" />
+            </button>
+        </div>
+
+        @if (_uploadProgress > 0 && _uploadProgress < 100)
+        {
+            <div class="upload-progress">
+                <div style="font-size:13px;color:var(--text-muted)">Enviando @_uploadingFileName (@_uploadProgress%)...</div>
+                <div class="upload-progress__bar">
+                    <div class="upload-progress__fill" style="width:@_uploadProgress%"></div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Placeholder { get; set; } = "Digite uma mensagem...";
+    [Parameter] public MessageDto? ReplyToMessage { get; set; }
+    [Parameter] public EventCallback OnClearReply { get; set; }
+    [Parameter] public EventCallback<SendMessageRequest> OnSend { get; set; }
+    [Parameter] public EventCallback<bool> OnTyping { get; set; }
+
+    private string _messageText = string.Empty;
+    private PendingAttachmentInfo? _pendingAttachment;
+    private int _uploadProgress;
+    private string _uploadingFileName = string.Empty;
+    private string? _errorMessage;
+
+    private bool _isRecording;
+    private string _recordingDuration = "0:00";
+    private int _recordingSeconds;
+    private System.Timers.Timer? _recordingTimer;
+    private DateTime _lastTypingSent = DateTime.MinValue;
+    private DotNetObjectReference<MessageComposer>? _dotNetRef;
+
+    protected override void OnInitialized()
+    {
+        _dotNetRef = DotNetObjectReference.Create(this);
+    }
+
+    private async Task SendAsync()
+    {
+        _errorMessage = null;
+        var text = _messageText?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrEmpty(text) && _pendingAttachment is null)
+            return;
+
+        var req = new SendMessageRequest(
+            Text: text,
+            Type: _pendingAttachment?.Type ?? MessageType.Text,
+            AttachmentId: _pendingAttachment?.Id,
+            ReplyToId: ReplyToMessage?.Id);
+
+        _messageText = string.Empty;
+        _pendingAttachment = null;
+
+        await OnTyping.InvokeAsync(false);
+        await OnSend.InvokeAsync(req);
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            await SendAsync();
+            return;
+        }
+
+        // Throttle de "digitando" no máximo 1x a cada 3s
+        if ((DateTime.UtcNow - _lastTypingSent).TotalSeconds >= 3)
+        {
+            _lastTypingSent = DateTime.UtcNow;
+            await OnTyping.InvokeAsync(true);
+        }
+    }
+
+    private async Task HandleFileSelected(ChangeEventArgs _)
+    {
+        _errorMessage = null;
+        _uploadProgress = 1;
+        StateHasChanged();
+
+        var result = await JS.InvokeAsync<UploadJsResult>("LarratInterop.uploadFile", "chat-file-input", _dotNetRef);
+        _uploadProgress = 0;
+
+        if (!result.Ok || result.Id is null)
+        {
+            _errorMessage = result.Error ?? "Falha no upload.";
+            StateHasChanged();
+            return;
+        }
+
+        _pendingAttachment = new PendingAttachmentInfo(
+            result.Id.Value,
+            result.FileName ?? "arquivo",
+            MapCategoryToMessageType(result.Category));
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task OnUploadProgress(int percent, string fileName)
+    {
+        _uploadProgress = percent;
+        _uploadingFileName = fileName;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ToggleRecording()
+    {
+        _errorMessage = null;
+
+        if (!_isRecording)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("LarratInterop.startRecording");
+                _isRecording = true;
+                _recordingSeconds = 0;
+                _recordingDuration = "0:00";
+
+                _recordingTimer?.Dispose();
+                _recordingTimer = new System.Timers.Timer(1000);
+                _recordingTimer.Elapsed += (_, _) =>
+                {
+                    _recordingSeconds++;
+                    _recordingDuration = $"{_recordingSeconds / 60}:{_recordingSeconds % 60:D2}";
+                    InvokeAsync(StateHasChanged);
+                };
+                _recordingTimer.Start();
+            }
+            catch
+            {
+                _errorMessage = "Não foi possível acessar o microfone.";
+            }
+        }
+        else
+        {
+            _isRecording = false;
+            _recordingTimer?.Stop();
+            _recordingTimer?.Dispose();
+            _recordingTimer = null;
+
+            var result = await JS.InvokeAsync<UploadJsResult>("LarratInterop.stopAndUploadRecording");
+            if (!result.Ok || result.Id is null)
+            {
+                _errorMessage = result.Error ?? "Falha ao enviar áudio gravado.";
+                StateHasChanged();
+                return;
+            }
+
+            await OnSend.InvokeAsync(new SendMessageRequest(
+                Text: string.Empty,
+                Type: MessageType.Audio,
+                AttachmentId: result.Id.Value,
+                ReplyToId: ReplyToMessage?.Id));
+        }
+    }
+
+    private void ClearAttachment() => _pendingAttachment = null;
+
+    private static MessageType MapCategoryToMessageType(string? category) => category switch
+    {
+        "Image" => MessageType.Image,
+        "Audio" => MessageType.Audio,
+        "Video" => MessageType.Video,
+        _ => MessageType.File
+    };
+
+    public void Dispose()
+    {
+        _recordingTimer?.Stop();
+        _recordingTimer?.Dispose();
+        _dotNetRef?.Dispose();
+    }
+
+    public sealed record SendMessageRequest(string Text, MessageType Type, Guid? AttachmentId, Guid? ReplyToId);
+    private sealed record PendingAttachmentInfo(Guid Id, string FileName, MessageType Type);
+
+    private sealed class UploadJsResult
+    {
+        public bool Ok { get; set; }
+        public Guid? Id { get; set; }
+        public string? FileName { get; set; }
+        public string? ContentType { get; set; }
+        public string? Category { get; set; }
+        public string? Error { get; set; }
+    }
+}

@@ -1,0 +1,350 @@
+@using Larrat.Core.DTOs
+@using Larrat.Core.Services
+@inject IGroupService GroupService
+@inject IUserProfileService ProfileService
+@inject IJSRuntime JS
+
+@if (ActiveModal != ModalKind.None)
+{
+    <div class="modal-overlay" @onclick="Close">
+        <div class="modal" @onclick:stopPropagation="true">
+            @if (ActiveModal == ModalKind.CreateGroup)
+            {
+                <h2 class="modal__title">Servidores / Grupos</h2>
+                <div class="modal-tabs">
+                    <button class="btn @(_groupTab == 0 ? "btn-primary" : "btn-ghost") btn-sm" @onclick="() => _groupTab = 0">Criar Servidor</button>
+                    <button class="btn @(_groupTab == 1 ? "btn-primary" : "btn-ghost") btn-sm" @onclick="() => _groupTab = 1">Entrar por Convite</button>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <div class="toast error" style="position:relative;top:auto;right:auto;max-width:none;margin-bottom:12px;animation:none;">
+                        <LarratIcon Name="warning" Size="16" />
+                        <span>@_error</span>
+                    </div>
+                }
+
+                @if (_groupTab == 0)
+                {
+                    <div class="form-group">
+                        <label class="form-label">Nome do Servidor</label>
+                        <input class="form-input" @bind="_groupName" placeholder="Ex.: Time Dev" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Descrição (opcional)</label>
+                        <input class="form-input" @bind="_groupDescription" placeholder="Sobre o que é este servidor?" />
+                    </div>
+                    <div class="flex gap-2 justify-between mt-4">
+                        <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                        <button class="btn btn-primary" @onclick="HandleCreateGroup">Criar Servidor</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="form-group">
+                        <label class="form-label">Código, URL personalizada ou link (/invite/...)</label>
+                        <input class="form-input" @bind="_inviteCodeInput" placeholder="Ex.: AB12CD34 ou larrat-geral" />
+                    </div>
+                    <div class="flex gap-2 justify-between mt-4">
+                        <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                        <button class="btn btn-primary" @onclick="HandleJoinByInvite">Entrar</button>
+                    </div>
+                }
+            }
+            else if (ActiveModal == ModalKind.AddChannel)
+            {
+                <h2 class="modal__title">Novo Canal de Texto</h2>
+                <p class="modal__subtitle">Crie um canal para organizar conversas.</p>
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <div style="color:var(--danger);font-size:13px;margin-bottom:12px;">@_error</div>
+                }
+                <div class="form-group">
+                    <label class="form-label">Nome do Canal</label>
+                    <input class="form-input" @bind="_channelName" placeholder="Ex.: avisos" />
+                </div>
+                <div class="flex gap-2 justify-between mt-4">
+                    <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="HandleAddChannel">Criar Canal</button>
+                </div>
+            }
+            else if (ActiveModal == ModalKind.AddVoiceRoom)
+            {
+                <h2 class="modal__title">Nova Sala de Voz</h2>
+                <p class="modal__subtitle">Crie uma sala para chamadas WebRTC (até 8 participantes no modo mesh).</p>
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <div style="color:var(--danger);font-size:13px;margin-bottom:12px;">@_error</div>
+                }
+                <div class="form-group">
+                    <label class="form-label">Nome da Sala</label>
+                    <input class="form-input" @bind="_voiceRoomName" placeholder="Ex.: Reunião" />
+                </div>
+                <div class="flex gap-2 justify-between mt-4">
+                    <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="HandleAddVoiceRoom">Criar Sala</button>
+                </div>
+            }
+            else if (ActiveModal == ModalKind.CreateSubRoom)
+            {
+                <h2 class="modal__title">Nova Sub-Sala de Voz</h2>
+                <p class="modal__subtitle">Sub-sala temporária dentro da chamada atual.</p>
+                <div class="form-group">
+                    <label class="form-label">Nome da Sub-Sala</label>
+                    <input class="form-input" @bind="_subRoomName" placeholder="Ex.: Breakout 1" />
+                </div>
+                <div class="flex gap-2 justify-between mt-4">
+                    <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="HandleCreateSubRoom">Criar Sub-Sala</button>
+                </div>
+            }
+            else if (ActiveModal == ModalKind.NewDirectMessage)
+            {
+                <h2 class="modal__title">Nova Conversa</h2>
+                <p class="modal__subtitle">Pesquise pessoas (prioriza seu grupo e amigos de amigos) ou use um código de identificação.</p>
+
+                <div class="modal-tabs">
+                    <button class="btn @(_dmTab == 0 ? "btn-primary" : "btn-ghost") btn-sm" @onclick="() => _dmTab = 0">
+                        <LarratIcon Name="search" Size="14" /> Pesquisar
+                    </button>
+                    <button class="btn @(_dmTab == 1 ? "btn-primary" : "btn-ghost") btn-sm" @onclick="() => _dmTab = 1">
+                        <LarratIcon Name="user" Size="14" /> Por Código
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <div class="toast error" style="position:relative;top:auto;right:auto;max-width:none;margin-bottom:12px;animation:none;">
+                        <LarratIcon Name="warning" Size="15" />
+                        <span>@_error</span>
+                    </div>
+                }
+
+                @if (_dmTab == 0)
+                {
+                    <div class="flex gap-2" style="margin-bottom:12px;">
+                        <input class="form-input" @bind="_userSearchQuery" placeholder="Nome, @@usuario ou código LR-..." @onkeydown="HandleSearchKeyDown" />
+                        <button class="btn btn-secondary" @onclick="SearchUsersAsync">
+                            <LarratIcon Name="search" Size="16" />
+                        </button>
+                    </div>
+
+                    @if (!_hasSearched)
+                    {
+                        <div class="text-sm text-muted" style="padding:12px 0;">
+                            Digite acima para pesquisar. Por privacidade, não listamos todos os usuários automaticamente.
+                        </div>
+                    }
+                    else if (_searchResults.Count == 0)
+                    {
+                        <div class="text-sm text-muted">Nenhum usuário encontrado para esta busca.</div>
+                    }
+                    else
+                    {
+                        @foreach (var user in _searchResults)
+                        {
+                            <div class="user-search-item">
+                                <div>
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-semibold">@user.DisplayName</span>
+                                        <span class="badge @(user.Priority == 1 ? "badge-online" : (user.Priority == 2 ? "badge-yellow" : ""))" style="font-size:10px;">
+                                            @user.RelationLabel
+                                        </span>
+                                    </div>
+                                    <div class="text-sm text-muted">@@@user.UserName • @user.FriendCode</div>
+                                </div>
+                                <button class="btn btn-primary btn-sm" @onclick="() => OnStartDirectMessage.InvokeAsync(user.Id)">Conversar</button>
+                            </div>
+                        }
+                    }
+                }
+                else
+                {
+                    <div class="form-group">
+                        <label class="form-label">Código de identificação ou link (/u/...)</label>
+                        <div class="flex gap-2">
+                            <input class="form-input" @bind="_friendCodeSearch" placeholder="Ex.: LR-4K9M-2XPQ" />
+                            <button class="btn btn-primary" @onclick="FindByCodeAsync">Adicionar</button>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_myFriendCode))
+                    {
+                        <div class="form-group mt-3">
+                            <label class="form-label">Seu código de identificação</label>
+                            <div class="invite-code-box">
+                                <span class="invite-code-text" style="font-size:14px;letter-spacing:0.12em;">@_myFriendCode</span>
+                                <button class="btn btn-secondary btn-sm" @onclick="CopyMyCode">
+                                    <LarratIcon Name="copy" Size="14" /> Copiar
+                                </button>
+                            </div>
+                        </div>
+                    }
+                }
+
+                <div class="flex justify-between mt-4">
+                    <button class="btn btn-secondary" @onclick="Close">Fechar</button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    public enum ModalKind
+    {
+        None,
+        CreateGroup,
+        AddChannel,
+        AddVoiceRoom,
+        CreateSubRoom,
+        NewDirectMessage
+    }
+
+    [Parameter] public ModalKind ActiveModal { get; set; }
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<(string Name, string? Description)> OnCreateGroup { get; set; }
+    [Parameter] public EventCallback<string> OnJoinByInvite { get; set; }
+    [Parameter] public EventCallback<string> OnAddChannel { get; set; }
+    [Parameter] public EventCallback<string> OnAddVoiceRoom { get; set; }
+    [Parameter] public EventCallback<string> OnCreateSubRoom { get; set; }
+    [Parameter] public EventCallback<string> OnStartDirectMessage { get; set; }
+    [Parameter] public string? ExternalError { get; set; }
+
+    private int _groupTab;
+    private int _dmTab;
+    private string _groupName = string.Empty;
+    private string _groupDescription = string.Empty;
+    private string _inviteCodeInput = string.Empty;
+    private string _channelName = string.Empty;
+    private string _voiceRoomName = string.Empty;
+    private string _subRoomName = string.Empty;
+    private string _userSearchQuery = string.Empty;
+    private string _friendCodeSearch = string.Empty;
+    private string? _myFriendCode;
+    private List<UserDiscoveryDto> _searchResults = new();
+    private bool _hasSearched;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.IsNullOrEmpty(ExternalError))
+            _error = ExternalError;
+
+        if (ActiveModal == ModalKind.NewDirectMessage && string.IsNullOrEmpty(_myFriendCode) && !string.IsNullOrEmpty(CurrentUserId))
+        {
+            var profile = await ProfileService.GetProfileAsync(CurrentUserId);
+            _myFriendCode = profile?.FriendCode;
+        }
+    }
+
+    private async Task HandleCreateGroup()
+    {
+        if (string.IsNullOrWhiteSpace(_groupName)) { _error = "Informe o nome do servidor."; return; }
+        var name = _groupName.Trim();
+        var desc = _groupDescription.Trim();
+        ResetFields();
+        await OnCreateGroup.InvokeAsync((name, desc));
+    }
+
+    private async Task HandleJoinByInvite()
+    {
+        if (string.IsNullOrWhiteSpace(_inviteCodeInput)) { _error = "Informe o código ou URL do convite."; return; }
+        var code = _inviteCodeInput.Trim();
+        _error = null;
+        await OnJoinByInvite.InvokeAsync(code);
+    }
+
+    private async Task HandleAddChannel()
+    {
+        if (string.IsNullOrWhiteSpace(_channelName)) { _error = "Informe o nome do canal."; return; }
+        var name = _channelName.Trim();
+        ResetFields();
+        await OnAddChannel.InvokeAsync(name);
+    }
+
+    private async Task HandleAddVoiceRoom()
+    {
+        if (string.IsNullOrWhiteSpace(_voiceRoomName)) { _error = "Informe o nome da sala."; return; }
+        var name = _voiceRoomName.Trim();
+        ResetFields();
+        await OnAddVoiceRoom.InvokeAsync(name);
+    }
+
+    private async Task HandleCreateSubRoom()
+    {
+        if (string.IsNullOrWhiteSpace(_subRoomName)) return;
+        var name = _subRoomName.Trim();
+        ResetFields();
+        await OnCreateSubRoom.InvokeAsync(name);
+    }
+
+    private async Task HandleSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SearchUsersAsync();
+    }
+
+    private async Task SearchUsersAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_userSearchQuery))
+        {
+            _hasSearched = false;
+            _searchResults.Clear();
+            return;
+        }
+
+        _hasSearched = true;
+        _searchResults = await GroupService.SearchUsersSmartAsync(_userSearchQuery, CurrentUserId, 15);
+    }
+
+    private async Task FindByCodeAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_friendCodeSearch))
+        {
+            _error = "Digite o código de identificação.";
+            return;
+        }
+
+        var found = await GroupService.FindUserByFriendCodeAsync(_friendCodeSearch, CurrentUserId);
+        if (found == null)
+        {
+            _error = "Nenhum usuário encontrado com este código.";
+            return;
+        }
+
+        var targetId = found.Id;
+        ResetFields();
+        await OnStartDirectMessage.InvokeAsync(targetId);
+    }
+
+    private async Task CopyMyCode()
+    {
+        if (!string.IsNullOrEmpty(_myFriendCode))
+            await JS.InvokeVoidAsync("LarratInterop.copyToClipboard", _myFriendCode);
+    }
+
+    private Task Close()
+    {
+        ResetFields();
+        return OnClose.InvokeAsync();
+    }
+
+    private void ResetFields()
+    {
+        _error = null;
+        _groupName = string.Empty;
+        _groupDescription = string.Empty;
+        _inviteCodeInput = string.Empty;
+        _channelName = string.Empty;
+        _voiceRoomName = string.Empty;
+        _subRoomName = string.Empty;
+        _userSearchQuery = string.Empty;
+        _friendCodeSearch = string.Empty;
+        _hasSearched = false;
+        _searchResults.Clear();
+    }
+}

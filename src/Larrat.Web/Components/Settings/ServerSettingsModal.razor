@@ -1,0 +1,558 @@
+@using Larrat.Core.DTOs
+@using Larrat.Core.Entities
+@using Larrat.Core.Services
+@inject IGroupService GroupService
+@inject IJSRuntime JS
+
+@if (IsOpen && Group != null)
+{
+    <div class="modal-overlay" @onclick="Close">
+        <div class="modal settings-modal-wide" @onclick:stopPropagation="true">
+            <div class="settings-modal__sidebar">
+                <div class="settings-modal__heading">
+                    <LarratIcon Name="settings" Size="18" />
+                    <span class="truncate">@Group.Name</span>
+                </div>
+                <button class="settings-nav-btn @(_tab == 0 ? "active" : "")" @onclick="() => SelectTab(0)">
+                    <LarratIcon Name="settings" Size="15" /> Geral & Boas-vindas
+                </button>
+                <button class="settings-nav-btn @(_tab == 1 ? "active" : "")" @onclick="() => SelectTab(1)">
+                    <LarratIcon Name="shield" Size="15" /> Cargos & Permissões
+                </button>
+                <button class="settings-nav-btn @(_tab == 2 ? "active" : "")" @onclick="() => SelectTab(2)">
+                    <LarratIcon Name="members" Size="15" /> Membros & Bans
+                </button>
+                <button class="settings-nav-btn @(_tab == 3 ? "active" : "")" @onclick="() => SelectTab(3)">
+                    <LarratIcon Name="invite" Size="15" /> Convites & Links
+                </button>
+                <button class="settings-nav-btn @(_tab == 4 ? "active" : "")" @onclick="() => SelectTab(4)">
+                    <LarratIcon Name="log" Size="15" /> Entrada & Saída
+                </button>
+                <div style="flex:1"></div>
+                <button class="settings-nav-btn" @onclick="Close">
+                    <LarratIcon Name="close" Size="15" /> Fechar
+                </button>
+            </div>
+
+            <div class="settings-modal__content">
+                @if (!string.IsNullOrEmpty(_feedback))
+                {
+                    <div class="toast @(_isError ? "error" : "success")" style="position:relative;top:auto;right:auto;max-width:none;margin-bottom:14px;animation:none;">
+                        <LarratIcon Name="@(_isError ? "warning" : "check")" Size="16" />
+                        <span>@_feedback</span>
+                    </div>
+                }
+
+                @if (_tab == 0)
+                {
+                    <h2 class="modal__title">Geral & Mensagens do Servidor</h2>
+                    <p class="modal__subtitle">Defina nome, canal de registro e mensagens automáticas de boas-vindas/despedida.</p>
+
+                    <div class="form-group">
+                        <label class="form-label">Nome do Servidor</label>
+                        <input class="form-input" @bind="_groupName" disabled="@(!IsAdmin)" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Descrição</label>
+                        <input class="form-input" @bind="_groupDesc" disabled="@(!IsAdmin)" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Canal de registro (boas-vindas / despedida)</label>
+                        <select class="form-input" @bind="_systemChannelIdStr" disabled="@(!IsAdmin)">
+                            <option value="">Desativado</option>
+                            @foreach (var ch in Group.Channels)
+                            {
+                                <option value="@ch.Id">#@ch.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Mensagem de boas-vindas (use {user} e {server})</label>
+                        <input class="form-input" @bind="_welcomeTemplate" disabled="@(!IsAdmin)" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Mensagem de despedida (use {user} e {server})</label>
+                        <input class="form-input" @bind="_farewellTemplate" disabled="@(!IsAdmin)" />
+                    </div>
+
+                    @if (IsAdmin)
+                    {
+                        <div class="flex justify-between mt-4">
+                            <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                            <button class="btn btn-primary" @onclick="SaveGeneralAsync">Salvar Configurações</button>
+                        </div>
+                    }
+                }
+                else if (_tab == 1)
+                {
+                    <h2 class="modal__title">Cargos & Permissões</h2>
+                    <p class="modal__subtitle">Crie ou edite cargos, defina cor, se é administrador e permissões.</p>
+
+                    <div class="settings-list">
+                        @foreach (var role in Group.CustomRoles)
+                        {
+                            <div class="user-search-item">
+                                <div class="flex items-center gap-2">
+                                    <span style="width:12px;height:12px;border-radius:50%;background:@role.ColorHex;display:inline-block;"></span>
+                                    <strong>@role.Name</strong>
+                                    @if (role.IsAdministrator)
+                                    {
+                                        <span class="badge badge-yellow">ADMIN</span>
+                                    }
+                                </div>
+                                @if (CanManageRoles)
+                                {
+                                    <div class="flex gap-1">
+                                        <button class="btn btn-secondary btn-sm" @onclick="() => EditRole(role)">Editar</button>
+                                        @if (!role.IsDefault)
+                                        {
+                                            <button class="btn btn-danger btn-sm" @onclick="() => DeleteRoleAsync(role.Id)">Excluir</button>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    @if (CanManageRoles)
+                    {
+                        <div class="settings-card mt-3">
+                            <div class="form-label">@(_editingRoleId.HasValue ? "Editar Cargo" : "Criar Novo Cargo")</div>
+                            <div class="flex gap-2">
+                                <input class="form-input" @bind="_roleName" placeholder="Nome do cargo" />
+                                <input class="form-input" type="color" @bind="_roleColor" style="width:60px;padding:4px;" />
+                            </div>
+                            <label class="perm-check mt-2">
+                                <input type="checkbox" @bind="_roleIsAdmin" />
+                                <span><strong>Administrador</strong> (acesso total ao servidor e prioridade no chat da call)</span>
+                            </label>
+                            @if (!_roleIsAdmin)
+                            {
+                                <div class="perm-grid mt-2">
+                                    <label class="perm-check"><input type="checkbox" @bind="_pManageChannels" /> Gerenciar canais</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pManageRoles" /> Gerenciar cargos</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pKick" /> Expulsar membros</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pBan" /> Banir membros</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pInvites" /> Gerenciar convites</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pMessages" /> Moderar mensagens</label>
+                                    <label class="perm-check"><input type="checkbox" @bind="_pVoiceChat" /> Gerenciar chat da call</label>
+                                </div>
+                            }
+                            <div class="flex gap-2 mt-3">
+                                <button class="btn btn-primary btn-sm" @onclick="SaveRoleAsync">@(_editingRoleId.HasValue ? "Salvar Cargo" : "Criar Cargo")</button>
+                                @if (_editingRoleId.HasValue)
+                                {
+                                    <button class="btn btn-ghost btn-sm" @onclick="ResetRoleForm">Cancelar edição</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+                else if (_tab == 2)
+                {
+                    <h2 class="modal__title">Membros, Expulsões & Bans</h2>
+                    <div class="form-group">
+                        <label class="form-label">Motivo (opcional para expulsão/banimento)</label>
+                        <input class="form-input" @bind="_modReason" placeholder="Ex.: Desrespeito às regras" />
+                    </div>
+
+                    <div class="settings-list">
+                        @foreach (var member in Group.Members)
+                        {
+                            <div class="user-search-item" style="flex-wrap:wrap;gap:8px;">
+                                <div>
+                                    <strong>@member.DisplayName</strong>
+                                    <span class="text-sm text-muted">(@(member.CustomRoleName ?? member.Role.ToString()))</span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    @if (CanManageRoles && member.UserId != Group.OwnerId)
+                                    {
+                                        <select class="form-input" style="padding:4px 8px;font-size:12px;width:auto;"
+                                                value="@member.CustomRoleId"
+                                                @onchange="(e) => AssignRoleAsync(member.UserId, e.Value?.ToString())">
+                                            @foreach (var r in Group.CustomRoles)
+                                            {
+                                                <option value="@r.Id">@r.Name</option>
+                                            }
+                                        </select>
+                                    }
+                                    @if (member.UserId != Group.OwnerId && member.UserId != CurrentUserId)
+                                    {
+                                        @if (CanKick)
+                                        {
+                                            <button class="btn btn-secondary btn-sm" title="Expulsar" @onclick="() => KickAsync(member.UserId)">
+                                                <LarratIcon Name="kick" Size="14" /> Expulsar
+                                            </button>
+                                        }
+                                        @if (CanBan)
+                                        {
+                                            <button class="btn btn-danger btn-sm" title="Banir" @onclick="() => BanAsync(member.UserId)">
+                                                <LarratIcon Name="ban" Size="14" /> Banir
+                                            </button>
+                                        }
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    @if (CanBan)
+                    {
+                        <div class="form-label mt-4">Usuários Banidos (@_bans.Count)</div>
+                        @if (_bans.Count == 0)
+                        {
+                            <div class="text-sm text-muted">Nenhum usuário banido.</div>
+                        }
+                        else
+                        {
+                            @foreach (var ban in _bans)
+                            {
+                                <div class="user-search-item">
+                                    <div>
+                                        <strong>@ban.DisplayName</strong>
+                                        <div class="text-sm text-muted">@(ban.Reason ?? "Sem motivo") • @ban.BannedAt.ToLocalTime().ToString("dd/MM HH:mm")</div>
+                                    </div>
+                                    <button class="btn btn-secondary btn-sm" @onclick="() => UnbanAsync(ban.UserId)">Desbanir</button>
+                                </div>
+                            }
+                        }
+                    }
+                }
+                else if (_tab == 3)
+                {
+                    <h2 class="modal__title">Convites & URL Personalizada</h2>
+                    <p class="modal__subtitle">Crie convites temporários (2h, 5h, 1 dia, 3 dias, 7 dias) ou permanentes com URL personalizada opcional.</p>
+
+                    @if (CanManageInvites)
+                    {
+                        <div class="settings-card mb-3">
+                            <div class="flex gap-2" style="flex-wrap:wrap;">
+                                <select class="form-input" style="width:160px;" @bind="_inviteDuration">
+                                    <option value="2h">2 horas</option>
+                                    <option value="5h">5 horas</option>
+                                    <option value="1d">1 dia</option>
+                                    <option value="3d">3 dias</option>
+                                    <option value="7d">7 dias</option>
+                                    <option value="permanent">Permanente</option>
+                                </select>
+                                <input class="form-input" style="flex:1;min-width:160px;" @bind="_inviteSlug" placeholder="URL personalizada opcional (ex.: meu-time)" />
+                                <button class="btn btn-primary btn-sm" @onclick="CreateInviteAsync">Gerar Convite</button>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="settings-list mt-3">
+                        @foreach (var inv in _invites)
+                        {
+                            <div class="user-search-item">
+                                <div>
+                                    <div class="flex items-center gap-2">
+                                        <strong style="font-family:var(--font-mono);color:var(--yellow-500);">@inv.Code</strong>
+                                        @if (!string.IsNullOrEmpty(inv.CustomSlug))
+                                        {
+                                            <span class="badge badge-yellow">/invite/@inv.CustomSlug</span>
+                                        }
+                                        @if (inv.IsRevoked)
+                                        {
+                                            <span class="badge" style="color:var(--danger);border:1px solid var(--danger);">Revogado</span>
+                                        }
+                                        else if (inv.IsExpired)
+                                        {
+                                            <span class="badge" style="color:var(--away);border:1px solid var(--away);">Expirado</span>
+                                        }
+                                    </div>
+                                    <div class="text-sm text-muted">
+                                        @(inv.ExpiresAt.HasValue ? $"Expira em {inv.ExpiresAt.Value.ToLocalTime():dd/MM HH:mm}" : "Permanente") • Usos: @inv.UseCount
+                                    </div>
+                                </div>
+                                <div class="flex gap-1">
+                                    <button class="btn btn-secondary btn-sm" @onclick="() => CopyInviteAsync(inv)">
+                                        <LarratIcon Name="copy" Size="14" />
+                                    </button>
+                                    @if (CanManageInvites && !inv.IsRevoked)
+                                    {
+                                        <button class="btn btn-danger btn-sm" @onclick="() => RevokeInviteAsync(inv.Id)">Revogar</button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                else if (_tab == 4)
+                {
+                    <h2 class="modal__title">Registro de Entrada & Saída</h2>
+                    <p class="modal__subtitle">Histórico recente de entradas, saídas, expulsões e banimentos.</p>
+
+                    @if (!IsAdmin)
+                    {
+                        <div class="text-sm text-muted">Apenas administradores podem visualizar o registro completo.</div>
+                    }
+                    else if (_auditLogs.Count == 0)
+                    {
+                        <div class="text-sm text-muted">Nenhum evento registrado ainda.</div>
+                    }
+                    else
+                    {
+                        <div class="settings-list">
+                            @foreach (var log in _auditLogs)
+                            {
+                                <div class="user-search-item">
+                                    <div>
+                                        <strong>@log.TargetDisplayName</strong>
+                                        <span class="badge badge-yellow" style="margin-left:6px;">@TranslateEvent(log.EventType)</span>
+                                        <div class="text-sm text-muted">
+                                            @(log.Details ?? "")
+                                            @if (!string.IsNullOrEmpty(log.ActorDisplayName))
+                                            {
+                                                <span> • por @log.ActorDisplayName</span>
+                                            }
+                                        </div>
+                                    </div>
+                                    <span class="text-sm text-muted">@log.OccurredAt.ToLocalTime().ToString("dd/MM HH:mm")</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public GroupDetailsDto? Group { get; set; }
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<MessageDto?> OnGroupChanged { get; set; }
+
+    private int _tab;
+    private string? _feedback;
+    private bool _isError;
+    private bool _initialized;
+
+    // Geral
+    private string _groupName = string.Empty;
+    private string _groupDesc = string.Empty;
+    private string _systemChannelIdStr = string.Empty;
+    private string _welcomeTemplate = string.Empty;
+    private string _farewellTemplate = string.Empty;
+
+    // Cargos
+    private Guid? _editingRoleId;
+    private string _roleName = string.Empty;
+    private string _roleColor = "#F5C518";
+    private bool _roleIsAdmin;
+    private bool _pManageChannels, _pManageRoles, _pKick, _pBan, _pInvites, _pMessages, _pVoiceChat;
+
+    // Moderação / Convites / Auditoria
+    private string _modReason = string.Empty;
+    private string _inviteDuration = "1d";
+    private string _inviteSlug = string.Empty;
+    private List<GroupBanDto> _bans = new();
+    private List<GroupInviteDto> _invites = new();
+    private List<GroupAuditLogDto> _auditLogs = new();
+
+    private bool IsAdmin => Group != null && (Group.IsOwner || Group.MyPermissions.HasFlag(GroupPermissions.Administrator));
+    private bool CanManageRoles => IsAdmin || (Group?.MyPermissions.HasFlag(GroupPermissions.ManageRoles) ?? false);
+    private bool CanKick => IsAdmin || (Group?.MyPermissions.HasFlag(GroupPermissions.KickMembers) ?? false);
+    private bool CanBan => IsAdmin || (Group?.MyPermissions.HasFlag(GroupPermissions.BanMembers) ?? false);
+    private bool CanManageInvites => IsAdmin || (Group?.MyPermissions.HasFlag(GroupPermissions.ManageInvites) ?? false);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && Group != null && !_initialized)
+        {
+            _initialized = true;
+            _groupName = Group.Name;
+            _groupDesc = Group.Description ?? string.Empty;
+            _systemChannelIdStr = Group.SystemChannelId?.ToString() ?? string.Empty;
+            _welcomeTemplate = Group.WelcomeMessageTemplate ?? string.Empty;
+            _farewellTemplate = Group.FarewellMessageTemplate ?? string.Empty;
+            await LoadTabDataAsync();
+        }
+        else if (!IsOpen)
+        {
+            _initialized = false;
+        }
+    }
+
+    private async Task SelectTab(int tab)
+    {
+        _tab = tab;
+        _feedback = null;
+        await LoadTabDataAsync();
+    }
+
+    private async Task LoadTabDataAsync()
+    {
+        if (Group == null) return;
+        try
+        {
+            if (_tab == 2 && CanBan)
+                _bans = await GroupService.GetBansAsync(Group.Id, CurrentUserId);
+            else if (_tab == 3 && CanManageInvites)
+                _invites = await GroupService.GetInvitesAsync(Group.Id, CurrentUserId);
+            else if (_tab == 4 && IsAdmin)
+                _auditLogs = await GroupService.GetAuditLogsAsync(Group.Id, CurrentUserId);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private async Task SaveGeneralAsync()
+    {
+        if (Group == null) return;
+        try
+        {
+            Guid? sysChId = Guid.TryParse(_systemChannelIdStr, out var id) ? id : null;
+            await GroupService.UpdateGroupGeneralSettingsAsync(Group.Id, CurrentUserId, _groupName, _groupDesc, sysChId, _welcomeTemplate, _farewellTemplate);
+            ShowOk("Configurações salvas!");
+            await OnGroupChanged.InvokeAsync(null);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void EditRole(GroupCustomRoleDto role)
+    {
+        _editingRoleId = role.Id;
+        _roleName = role.Name;
+        _roleColor = role.ColorHex;
+        _roleIsAdmin = role.IsAdministrator;
+        _pManageChannels = role.Permissions.HasFlag(GroupPermissions.ManageChannels);
+        _pManageRoles = role.Permissions.HasFlag(GroupPermissions.ManageRoles);
+        _pKick = role.Permissions.HasFlag(GroupPermissions.KickMembers);
+        _pBan = role.Permissions.HasFlag(GroupPermissions.BanMembers);
+        _pInvites = role.Permissions.HasFlag(GroupPermissions.ManageInvites);
+        _pMessages = role.Permissions.HasFlag(GroupPermissions.ManageMessages);
+        _pVoiceChat = role.Permissions.HasFlag(GroupPermissions.ManageVoiceChat);
+    }
+
+    private async Task SaveRoleAsync()
+    {
+        if (Group == null || string.IsNullOrWhiteSpace(_roleName)) return;
+        var perms = GroupPermissions.None;
+        if (_pManageChannels) perms |= GroupPermissions.ManageChannels;
+        if (_pManageRoles) perms |= GroupPermissions.ManageRoles;
+        if (_pKick) perms |= GroupPermissions.KickMembers;
+        if (_pBan) perms |= GroupPermissions.BanMembers;
+        if (_pInvites) perms |= GroupPermissions.ManageInvites;
+        if (_pMessages) perms |= GroupPermissions.ManageMessages;
+        if (_pVoiceChat) perms |= GroupPermissions.ManageVoiceChat;
+
+        try
+        {
+            if (_editingRoleId.HasValue)
+                await GroupService.UpdateRoleAsync(Group.Id, _editingRoleId.Value, CurrentUserId, _roleName, _roleColor, _roleIsAdmin, perms);
+            else
+                await GroupService.CreateRoleAsync(Group.Id, CurrentUserId, _roleName, _roleColor, _roleIsAdmin, perms);
+
+            ResetRoleForm();
+            ShowOk("Cargo salvo com sucesso!");
+            await OnGroupChanged.InvokeAsync(null);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private async Task DeleteRoleAsync(Guid roleId)
+    {
+        if (Group == null) return;
+        await GroupService.DeleteRoleAsync(Group.Id, roleId, CurrentUserId);
+        ShowOk("Cargo removido.");
+        await OnGroupChanged.InvokeAsync(null);
+    }
+
+    private async Task AssignRoleAsync(string targetUserId, string? roleIdStr)
+    {
+        if (Group == null) return;
+        Guid? roleId = Guid.TryParse(roleIdStr, out var parsed) ? parsed : null;
+        await GroupService.AssignMemberRoleAsync(Group.Id, targetUserId, roleId, CurrentUserId);
+        ShowOk("Cargo atribuído!");
+        await OnGroupChanged.InvokeAsync(null);
+    }
+
+    private async Task KickAsync(string targetUserId)
+    {
+        if (Group == null) return;
+        var (ok, err, sysMsg) = await GroupService.KickMemberAsync(Group.Id, targetUserId, CurrentUserId, _modReason);
+        if (!ok) { ShowError(err ?? "Falha ao expulsar."); return; }
+        _modReason = string.Empty;
+        ShowOk("Membro expulso.");
+        await OnGroupChanged.InvokeAsync(sysMsg);
+    }
+
+    private async Task BanAsync(string targetUserId)
+    {
+        if (Group == null) return;
+        var (ok, err, sysMsg) = await GroupService.BanMemberAsync(Group.Id, targetUserId, CurrentUserId, _modReason);
+        if (!ok) { ShowError(err ?? "Falha ao banir."); return; }
+        _modReason = string.Empty;
+        ShowOk("Usuário banido.");
+        _bans = await GroupService.GetBansAsync(Group.Id, CurrentUserId);
+        await OnGroupChanged.InvokeAsync(sysMsg);
+    }
+
+    private async Task UnbanAsync(string targetUserId)
+    {
+        if (Group == null) return;
+        await GroupService.UnbanUserAsync(Group.Id, targetUserId, CurrentUserId);
+        _bans = await GroupService.GetBansAsync(Group.Id, CurrentUserId);
+        ShowOk("Usuário desbanido.");
+    }
+
+    private async Task CreateInviteAsync()
+    {
+        if (Group == null) return;
+        var (ok, _, err) = await GroupService.CreateInviteAsync(Group.Id, CurrentUserId, _inviteDuration, _inviteSlug);
+        if (!ok) { ShowError(err ?? "Falha ao gerar convite."); return; }
+        _inviteSlug = string.Empty;
+        _invites = await GroupService.GetInvitesAsync(Group.Id, CurrentUserId);
+        ShowOk("Convite criado!");
+    }
+
+    private async Task CopyInviteAsync(GroupInviteDto inv)
+    {
+        var text = !string.IsNullOrEmpty(inv.CustomSlug) ? $"/invite/{inv.CustomSlug}" : inv.Code;
+        await JS.InvokeVoidAsync("LarratInterop.copyToClipboard", text);
+        ShowOk("Convite copiado!");
+    }
+
+    private async Task RevokeInviteAsync(Guid inviteId)
+    {
+        if (Group == null) return;
+        await GroupService.RevokeInviteAsync(Group.Id, inviteId, CurrentUserId);
+        _invites = await GroupService.GetInvitesAsync(Group.Id, CurrentUserId);
+        ShowOk("Convite revogado.");
+    }
+
+    private void ResetRoleForm()
+    {
+        _editingRoleId = null;
+        _roleName = string.Empty;
+        _roleColor = "#F5C518";
+        _roleIsAdmin = false;
+        _pManageChannels = _pManageRoles = _pKick = _pBan = _pInvites = _pMessages = _pVoiceChat = false;
+    }
+
+    private void ShowOk(string msg) { _isError = false; _feedback = msg; }
+    private void ShowError(string msg) { _isError = true; _feedback = msg; }
+
+    private static string TranslateEvent(GroupEventType type) => type switch
+    {
+        GroupEventType.Joined => "Entrada",
+        GroupEventType.Left => "Saída",
+        GroupEventType.Kicked => "Expulsão",
+        GroupEventType.Banned => "Banimento",
+        GroupEventType.Unbanned => "Desbanimento",
+        _ => type.ToString()
+    };
+
+    private Task Close()
+    {
+        _feedback = null;
+        _initialized = false;
+        return OnClose.InvokeAsync();
+    }
+}

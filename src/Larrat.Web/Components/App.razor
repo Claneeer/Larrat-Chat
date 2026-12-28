@@ -4,10 +4,8 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Larrat — Chat em tempo real com criptografia de ponta a ponta, chamadas de voz/vídeo e grupos." />
+    <meta name="description" content="Larrat — Chat em tempo real com mensagens criptografadas, chamadas de voz/vídeo e grupos." />
     <base href="/" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="css/larrat.css" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <HeadOutlet />
@@ -15,6 +13,7 @@
 
 <body>
     <Routes />
+    <div id="webrtc-audio-container" style="display:none"></div>
     <script src="_framework/blazor.web.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
     <script src="js/audio-recorder.js"></script>

@@ -1,0 +1,252 @@
+@using Larrat.Core.DTOs
+@using Larrat.Core.Services
+@inject IUserProfileService ProfileService
+@inject IJSRuntime JS
+
+@if (IsOpen)
+{
+    <div class="modal-overlay" @onclick="Close">
+        <div class="modal settings-modal-wide" @onclick:stopPropagation="true">
+            <div class="settings-modal__sidebar">
+                <div class="settings-modal__heading">
+                    <LarratIcon Name="settings" Size="18" />
+                    <span>Minha Conta</span>
+                </div>
+                <button class="settings-nav-btn @(_tab == 0 ? "active" : "")" @onclick="() => _tab = 0">
+                    <LarratIcon Name="user" Size="16" /> Perfil & Mini-Perfil
+                </button>
+                <button class="settings-nav-btn @(_tab == 1 ? "active" : "")" @onclick="() => _tab = 1">
+                    <LarratIcon Name="lock" Size="16" /> Senha & Segurança
+                </button>
+                <div style="flex:1"></div>
+                <button class="settings-nav-btn" @onclick="Close">
+                    <LarratIcon Name="close" Size="16" /> Fechar
+                </button>
+            </div>
+
+            <div class="settings-modal__content">
+                @if (!string.IsNullOrEmpty(_feedback))
+                {
+                    <div class="toast @(_isError ? "error" : "success")" style="position:relative;top:auto;right:auto;max-width:none;margin-bottom:14px;animation:none;">
+                        <LarratIcon Name="@(_isError ? "warning" : "check")" Size="16" />
+                        <span>@_feedback</span>
+                    </div>
+                }
+
+                @if (_tab == 0)
+                {
+                    <h2 class="modal__title">Perfil & Mini-Perfil</h2>
+                    <p class="modal__subtitle">Personalize como os outros usuários veem você.</p>
+
+                    <!-- Prévia ao vivo do Mini-Perfil -->
+                    <div class="mini-profile-card" style="margin-bottom:18px;">
+                        <div class="mini-profile-banner" style="@GetBannerStyle(_bannerUrl)"></div>
+                        <div class="mini-profile-body">
+                            <div class="mini-profile-avatar">
+                                @(string.IsNullOrEmpty(_displayName) ? "?" : _displayName.Substring(0, 1).ToUpper())
+                            </div>
+                            <div class="mini-profile-name">@_displayName</div>
+                            <div class="text-sm text-muted">@@@_userName • @_friendCode</div>
+                            @if (!string.IsNullOrWhiteSpace(_statusMessage))
+                            {
+                                <div class="text-sm" style="margin-top:4px;color:var(--yellow-400);">@_statusMessage</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_bio))
+                            {
+                                <div class="mini-profile-bio">@_bio</div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nome de Exibição</label>
+                        <input class="form-input" @bind="_displayName" maxlength="100" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Status rápido</label>
+                        <input class="form-input" @bind="_statusMessage" maxlength="200" placeholder="Ex.: Em reunião, jogando, disponível..." />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Sobre mim</label>
+                        <textarea class="form-input" rows="3" @bind="_bio" maxlength="500" placeholder="Conte um pouco sobre você..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Wallpaper de fundo do perfil</label>
+                        <div class="banner-presets">
+                            @foreach (var preset in _bannerPresets)
+                            {
+                                <button type="button"
+                                        class="banner-preset-btn @(_bannerUrl == preset ? "active" : "")"
+                                        style="background:@preset"
+                                        @onclick="() => _bannerUrl = preset"
+                                        title="Usar este fundo"></button>
+                            }
+                        </div>
+                        <input class="form-input mt-2" @bind="_bannerUrl" placeholder="URL de imagem (https://...) ou gradiente CSS" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Seu Código de Identificação (link futuro: /u/@_friendCode)</label>
+                        <div class="invite-code-box">
+                            <span class="invite-code-text" style="font-size:15px;letter-spacing:0.15em;">@_friendCode</span>
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="CopyFriendCode">
+                                <LarratIcon Name="copy" Size="14" /> Copiar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-between mt-4">
+                        <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                        <button class="btn btn-primary" @onclick="SaveProfileAsync">Salvar Perfil</button>
+                    </div>
+                }
+                else
+                {
+                    <h2 class="modal__title">Alterar Senha</h2>
+                    <p class="modal__subtitle">Por segurança, é obrigatório informar sua senha atual.</p>
+
+                    <div class="form-group">
+                        <label class="form-label">Senha atual</label>
+                        <input class="form-input" type="password" @bind="_currentPassword" placeholder="••••••••" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Nova senha</label>
+                        <input class="form-input" type="password" @bind="_newPassword" placeholder="Mínimo 6 caracteres" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Confirmar nova senha</label>
+                        <input class="form-input" type="password" @bind="_confirmPassword" placeholder="Repita a nova senha" />
+                    </div>
+
+                    <div class="flex justify-between mt-4">
+                        <button class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                        <button class="btn btn-primary" @onclick="ChangePasswordAsync">Atualizar Senha</button>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnProfileUpdated { get; set; }
+
+    private int _tab;
+    private string _displayName = string.Empty;
+    private string? _userName;
+    private string _friendCode = string.Empty;
+    private string? _bio;
+    private string? _statusMessage;
+    private string? _bannerUrl;
+
+    private string _currentPassword = string.Empty;
+    private string _newPassword = string.Empty;
+    private string _confirmPassword = string.Empty;
+
+    private string? _feedback;
+    private bool _isError;
+    private bool _loaded;
+
+    private readonly string[] _bannerPresets =
+    [
+        "linear-gradient(135deg, #1a1a1a 0%, #F5C518 100%)",
+        "linear-gradient(135deg, #0D0D0D 0%, #3A3A3A 60%, #D4A813 100%)",
+        "linear-gradient(135deg, #141E30 0%, #243B55 100%)",
+        "linear-gradient(135deg, #2b1055 0%, #7597de 100%)",
+        "linear-gradient(135deg, #0f2027 0%, #2c5364 100%)"
+    ];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && !_loaded && !string.IsNullOrEmpty(CurrentUserId))
+        {
+            _loaded = true;
+            _feedback = null;
+            var profile = await ProfileService.GetProfileAsync(CurrentUserId);
+            if (profile != null)
+            {
+                _displayName = profile.DisplayName;
+                _userName = profile.UserName;
+                _friendCode = profile.FriendCode;
+                _bio = profile.Bio;
+                _statusMessage = profile.StatusMessage;
+                _bannerUrl = profile.ProfileBannerUrl ?? _bannerPresets[0];
+            }
+        }
+        else if (!IsOpen)
+        {
+            _loaded = false;
+        }
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        _feedback = null;
+        var (ok, error) = await ProfileService.UpdateProfileAsync(
+            CurrentUserId, _displayName, _bio, _statusMessage, _bannerUrl);
+
+        _isError = !ok;
+        _feedback = ok ? "Perfil atualizado com sucesso!" : (error ?? "Falha ao atualizar perfil.");
+
+        if (ok)
+        {
+            await OnProfileUpdated.InvokeAsync(_displayName.Trim());
+        }
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        _feedback = null;
+        if (_newPassword != _confirmPassword)
+        {
+            _isError = true;
+            _feedback = "A confirmação da nova senha não coincide.";
+            return;
+        }
+
+        var (ok, error) = await ProfileService.ChangePasswordAsync(CurrentUserId, _currentPassword, _newPassword);
+        _isError = !ok;
+        _feedback = ok ? "Senha alterada com sucesso!" : (error ?? "Não foi possível alterar a senha.");
+
+        if (ok)
+        {
+            _currentPassword = string.Empty;
+            _newPassword = string.Empty;
+            _confirmPassword = string.Empty;
+        }
+    }
+
+    private async Task CopyFriendCode()
+    {
+        if (!string.IsNullOrEmpty(_friendCode))
+        {
+            await JS.InvokeVoidAsync("LarratInterop.copyToClipboard", _friendCode);
+            _isError = false;
+            _feedback = "Código de identificação copiado!";
+        }
+    }
+
+    private static string GetBannerStyle(string? banner)
+    {
+        if (string.IsNullOrWhiteSpace(banner))
+            return "background: linear-gradient(135deg, #1a1a1a 0%, #F5C518 100%);";
+        if (banner.StartsWith("linear-gradient", StringComparison.OrdinalIgnoreCase) ||
+            banner.StartsWith("radial-gradient", StringComparison.OrdinalIgnoreCase) ||
+            banner.StartsWith('#'))
+            return $"background: {banner};";
+        return $"background-image: url('{banner}'); background-size: cover; background-position: center;";
+    }
+
+    private Task Close()
+    {
+        _feedback = null;
+        _loaded = false;
+        return OnClose.InvokeAsync();
+    }
+}

@@ -1,0 +1,109 @@
+@using Larrat.Core.DTOs
+
+<aside class="voice-chat-panel">
+    <div class="voice-chat-panel__header">
+        <div class="flex items-center gap-2">
+            <LarratIcon Name="chat" Size="16" />
+            <span class="font-semibold">Chat da Call</span>
+        </div>
+        <span class="badge @(IsPermanent ? "badge-online" : "badge-yellow")">
+            @(IsPermanent ? "Permanente" : "Temporário")
+        </span>
+    </div>
+
+    @if (CanManageMode)
+    {
+        <div class="voice-chat-panel__mode-bar">
+            <button class="btn btn-secondary btn-sm" style="flex:1;" @onclick="() => OnTogglePermanent.InvokeAsync(!IsPermanent)">
+                <LarratIcon Name="shield" Size="13" />
+                @(IsPermanent ? "Mudar para Temporário" : "Tornar Permanente")
+            </button>
+            @if (!IsPermanent && Messages.Count > 0)
+            {
+                <button class="btn btn-ghost btn-sm" title="Limpar chat temporário" @onclick="OnClearTemp">
+                    <LarratIcon Name="trash" Size="14" />
+                </button>
+            }
+        </div>
+    }
+
+    <div class="voice-chat-panel__messages" id="voice-chat-messages">
+        @if (Messages.Count == 0)
+        {
+            <div class="text-sm text-muted" style="padding:12px;">
+                @(IsPermanent
+                    ? "Chat permanente ativo. As mensagens ficam salvas nesta sala."
+                    : "Chat temporário. As mensagens serão apagadas quando todos saírem da call.")
+            </div>
+        }
+        else
+        {
+            @foreach (var msg in Messages)
+            {
+                <div class="voice-chat-msg @(msg.SenderIsAdmin ? "is-admin" : "")">
+                    <div class="flex items-center justify-between gap-1">
+                        <div class="flex items-center gap-1">
+                            <span class="font-semibold text-sm" style="color:@(msg.SenderRoleColor ?? "var(--text-primary)")">@msg.SenderName</span>
+                            @if (msg.SenderIsAdmin)
+                            {
+                                <span class="badge badge-yellow" style="font-size:9px;padding:1px 5px;">ADMIN</span>
+                            }
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <span class="text-muted" style="font-size:10px;">@msg.SentAt.ToLocalTime().ToString("HH:mm")</span>
+                            @if (CanManageMode || msg.SenderId == CurrentUserId)
+                            {
+                                <button class="msg-action-btn" style="padding:1px 3px;" @onclick="() => OnDeleteMessage.InvokeAsync(msg.Id)" title="Apagar">
+                                    <LarratIcon Name="trash" Size="12" />
+                                </button>
+                            }
+                        </div>
+                    </div>
+                    <div class="text-sm" style="margin-top:2px;word-break:break-word;">@GetText(msg)</div>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="voice-chat-panel__input">
+        <input class="form-input"
+               style="padding:8px 10px;font-size:13px;"
+               placeholder="Mensagem na call..."
+               @bind="_text"
+               @onkeydown="HandleKeyDown" />
+        <button class="btn btn-primary btn-sm" @onclick="SendAsync" title="Enviar">
+            <LarratIcon Name="send" Size="15" />
+        </button>
+    </div>
+</aside>
+
+@code {
+    [Parameter] public List<MessageDto> Messages { get; set; } = new();
+    [Parameter] public Dictionary<Guid, string> DecryptedTexts { get; set; } = new();
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public bool IsPermanent { get; set; }
+    [Parameter] public bool CanManageMode { get; set; }
+    [Parameter] public EventCallback<string> OnSend { get; set; }
+    [Parameter] public EventCallback<bool> OnTogglePermanent { get; set; }
+    [Parameter] public EventCallback<Guid> OnDeleteMessage { get; set; }
+    [Parameter] public EventCallback OnClearTemp { get; set; }
+
+    private string _text = string.Empty;
+
+    private string GetText(MessageDto msg)
+        => DecryptedTexts.TryGetValue(msg.Id, out var t) ? t : (msg.EncryptedContent ?? string.Empty);
+
+    private async Task SendAsync()
+    {
+        var trimmed = _text?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed)) return;
+        _text = string.Empty;
+        await OnSend.InvokeAsync(trimmed);
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+            await SendAsync();
+    }
+}

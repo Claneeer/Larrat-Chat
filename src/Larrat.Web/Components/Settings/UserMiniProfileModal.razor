@@ -1,0 +1,88 @@
+@using Larrat.Core.DTOs
+@inject IJSRuntime JS
+
+@if (Member != null)
+{
+    <div class="modal-overlay" @onclick="OnClose">
+        <div class="modal" style="padding:0;overflow:hidden;max-width:380px;" @onclick:stopPropagation="true">
+            <div class="mini-profile-card" style="border:none;border-radius:0;">
+                <div class="mini-profile-banner" style="height:110px;@GetBannerStyle(Member.ProfileBannerUrl)"></div>
+                <div class="mini-profile-body" style="padding:0 20px 20px;">
+                    <div class="mini-profile-avatar" style="width:64px;height:64px;font-size:24px;margin-top:-32px;">
+                        @if (!string.IsNullOrEmpty(Member.AvatarUrl))
+                        {
+                            <img src="@Member.AvatarUrl" alt="@Member.DisplayName" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" />
+                        }
+                        else
+                        {
+                            @(string.IsNullOrEmpty(Member.DisplayName) ? "?" : Member.DisplayName.Substring(0, 1).ToUpper())
+                        }
+                    </div>
+
+                    <div class="mini-profile-name" style="font-size:20px;margin-top:8px;">@Member.DisplayName</div>
+                    <div class="text-sm text-muted">
+                        @@@Member.UserName
+                        @if (!string.IsNullOrEmpty(Member.FriendCode))
+                        {
+                            <span> • @Member.FriendCode</span>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(Member.CustomRoleName))
+                    {
+                        <div class="badge" style="margin-top:8px;border:1px solid @(Member.CustomRoleColor ?? "#F5C518");color:@(Member.CustomRoleColor ?? "#F5C518");">
+                            @Member.CustomRoleName
+                        </div>
+                    }
+
+                    <div style="margin-top:14px;">
+                        <div class="form-label" style="margin-bottom:4px;">Sobre mim</div>
+                        <div class="mini-profile-bio">
+                            @(string.IsNullOrWhiteSpace(Member.Bio) ? "Este usuário ainda não escreveu um sobre mim." : Member.Bio)
+                        </div>
+                    </div>
+
+                    <div class="flex gap-2 mt-4">
+                        @if (Member.UserId != CurrentUserId)
+                        {
+                            <button class="btn btn-primary btn-sm" style="flex:1;" @onclick="() => OnSendDirectMessage.InvokeAsync(Member.UserId)">
+                                <LarratIcon Name="chat" Size="14" /> Enviar mensagem
+                            </button>
+                        }
+                        @if (!string.IsNullOrEmpty(Member.FriendCode))
+                        {
+                            <button class="btn btn-secondary btn-sm" @onclick="CopyCode">
+                                <LarratIcon Name="copy" Size="14" /> Código
+                            </button>
+                        }
+                        <button class="btn btn-ghost btn-sm" @onclick="OnClose">Fechar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public MemberDto? Member { get; set; }
+    [Parameter] public string CurrentUserId { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnSendDirectMessage { get; set; }
+
+    private async Task CopyCode()
+    {
+        if (!string.IsNullOrEmpty(Member?.FriendCode))
+            await JS.InvokeVoidAsync("LarratInterop.copyToClipboard", Member.FriendCode);
+    }
+
+    private static string GetBannerStyle(string? banner)
+    {
+        if (string.IsNullOrWhiteSpace(banner))
+            return "background: linear-gradient(135deg, #1a1a1a 0%, #F5C518 100%);";
+        if (banner.StartsWith("linear-gradient", StringComparison.OrdinalIgnoreCase) ||
+            banner.StartsWith("radial-gradient", StringComparison.OrdinalIgnoreCase) ||
+            banner.StartsWith('#'))
+            return $"background: {banner};";
+        return $"background-image: url('{banner}'); background-size: cover; background-position: center;";
+    }
+}

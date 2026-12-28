@@ -1,10 +1,8 @@
 /* =========================================================
    LARRAT CHAT — Design System
    Paleta: 70% Preto (#0D0D0D base) / 20% Amarelo (#F5C518) / 10% Branco
-   Tipografia: Inter (Google Fonts)
+   Tipografia: System UI Stack (zero requisições externas)
    ========================================================= */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
 /* ─── Tokens de Design ─────────────────────────────────── */
 :root {
@@ -80,8 +78,8 @@
     --radius-full: 9999px;
 
     /* Tipografia */
-    --font-main: 'Inter', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+    --font-main: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+    --font-mono: ui-monospace, 'Cascadia Mono', 'Fira Code', monospace;
 
     /* Transições */
     --transition-fast: 120ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -1273,5 +1271,520 @@ html, body {
 @media (max-width: 480px) {
     :root {
         --sidebar-width: 60px;
+    }
+}
+
+/* ─── Ações de Mensagem, Busca, Anexo Pendente & DMs ────── */
+.message-row {
+    position: relative;
+}
+
+.message-actions {
+    position: absolute;
+    top: -12px;
+    right: 12px;
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    z-index: 5;
+}
+
+.message-row:hover .message-actions {
+    display: flex;
+}
+
+.msg-action-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+}
+
+.msg-action-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.message-reply-preview {
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+    padding-left: 8px;
+    border-left: 2px solid var(--yellow-500);
+}
+
+.reaction-pill {
+    cursor: pointer;
+    user-select: none;
+}
+
+.reaction-pill.reacted {
+    border-color: var(--yellow-500);
+    background: var(--yellow-glow);
+}
+
+.search-bar {
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pending-attachment {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    margin-bottom: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    font-size: 13px;
+}
+
+.dm-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+}
+
+.dm-item:hover, .dm-item.active {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.low-spec-btn.active {
+    color: var(--yellow-500);
+    background: var(--yellow-glow);
+}
+
+.load-more-container {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 12px;
+}
+
+.modal-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 8px;
+}
+
+.user-search-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    margin-bottom: 6px;
+}
+
+/* ─── Modo Hardware Fraco (Low-Spec) & Acessibilidade ──── */
+body.low-spec *,
+body.low-spec *::before,
+body.low-spec *::after {
+    animation: none !important;
+    transition: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+}
+
+body.low-spec .voice-panel,
+body.low-spec .modal-overlay {
+    background: rgba(13, 13, 13, 0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+/* ─── Ícones Facetados Larrat ───────────────────────────── */
+.larrat-icon {
+    display: inline-block;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
+
+/* ─── Mensagens de Sistema ──────────────────────────────── */
+.message-bubble.system-msg {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(245, 197, 24, 0.08);
+    border: 1px solid rgba(245, 197, 24, 0.25);
+    color: var(--yellow-300);
+    font-size: 13px;
+}
+
+/* ─── Modais de Configuração (Usuário & Servidor) ───────── */
+.settings-modal-wide {
+    max-width: 860px;
+    width: 95vw;
+    max-height: 88vh;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    overflow: hidden;
+}
+
+.settings-modal__sidebar {
+    background: var(--black-900);
+    border-right: 1px solid var(--border-subtle);
+    padding: 16px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.settings-modal__heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--text-primary);
+    padding: 4px 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 6px;
+}
+
+.settings-nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-main);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+}
+
+.settings-nav-btn:hover,
+.settings-nav-btn.active {
+    background: var(--bg-hover);
+    color: var(--yellow-500);
+}
+
+.settings-modal__content {
+    padding: 24px 28px;
+    overflow-y: auto;
+    max-height: 88vh;
+}
+
+.settings-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 14px;
+}
+
+.settings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.perm-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+}
+
+.perm-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+/* ─── Mini-Perfil & Wallpaper ───────────────────────────── */
+.mini-profile-card {
+    background: var(--black-800);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+}
+
+.mini-profile-banner {
+    height: 82px;
+    width: 100%;
+    background: linear-gradient(135deg, #1a1a1a 0%, #F5C518 100%);
+}
+
+.mini-profile-body {
+    padding: 0 16px 16px;
+}
+
+.mini-profile-avatar {
+    width: 52px;
+    height: 52px;
+    margin-top: -26px;
+    border-radius: 50%;
+    background: var(--black-600);
+    border: 3px solid var(--black-800);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 20px;
+    color: var(--yellow-500);
+}
+
+.mini-profile-name {
+    font-size: 17px;
+    font-weight: 700;
+    margin-top: 6px;
+}
+
+.mini-profile-bio {
+    margin-top: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    background: var(--black-700);
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    white-space: pre-wrap;
+}
+
+.banner-presets {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.banner-preset-btn {
+    width: 44px;
+    height: 26px;
+    border-radius: var(--radius-sm);
+    border: 2px solid transparent;
+    cursor: pointer;
+}
+
+.banner-preset-btn.active {
+    border-color: var(--yellow-500);
+}
+
+/* ─── Palco de Call (VoiceStage) & Chat da Call ─────────── */
+.voice-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: var(--black-900);
+    min-height: 0;
+}
+
+.voice-stage__header {
+    height: 52px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.voice-stage__grid {
+    flex: 1;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-auto-rows: minmax(170px, 1fr);
+    gap: 12px;
+    overflow-y: auto;
+}
+
+.voice-tile {
+    position: relative;
+    background: var(--black-700);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    min-height: 170px;
+}
+
+.voice-tile--stream {
+    grid-column: span 2;
+    border-color: var(--yellow-500);
+    background: var(--black-800);
+}
+
+.voice-tile__video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.voice-tile__avatar {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: var(--black-500);
+    border: 2px solid var(--yellow-500);
+    color: var(--yellow-500);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 800;
+}
+
+.voice-tile__footer {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(13, 13, 13, 0.8);
+    padding: 4px 10px;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.voice-tile__stream-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    z-index: 2;
+}
+
+.voice-tile__stream-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+    padding: 16px;
+    color: var(--text-secondary);
+}
+
+.voice-tile__overlay-bar {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(13, 13, 13, 0.85);
+    padding: 6px 12px;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+}
+
+.voice-stage__controls {
+    padding: 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    background: var(--black-800);
+}
+
+.voice-chat-panel {
+    background: var(--bg-secondary);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.voice-chat-panel__header {
+    height: 52px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.voice-chat-panel__mode-bar {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    gap: 6px;
+}
+
+.voice-chat-panel__messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.voice-chat-msg {
+    background: var(--black-700);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+}
+
+.voice-chat-msg.is-admin {
+    border-left: 3px solid var(--yellow-500);
+}
+
+.voice-chat-panel__input {
+    padding: 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    gap: 6px;
+}
+
+@media (max-width: 768px) {
+    .settings-modal-wide {
+        grid-template-columns: 1fr;
+    }
+    .voice-tile--stream {
+        grid-column: span 1;
     }
 }
